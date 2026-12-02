@@ -1,7 +1,7 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.4.5 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.4.6 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
 **Primary targets: Debian 13.7 and Ubuntu 26.04, amd64.** Linux Mint 22.3 and
@@ -10,6 +10,16 @@ is claimed for this frontend.
 
 ![All GPUs — synthetic demo data](docs/all-gpus.png)
 ![Performance view showing live Tesla T4 metrics](docs/performance-tesla-t4.png)
+
+## Collector update 0.4.6
+
+Linux NVIDIA device memory prefers NVML v2. Diagnostics distinguish NVML-reported
+free and reserved memory, with unavailable values shown as `n/a`. The collector
+also avoids waking eligible sleeping llama-server instances and reports their
+state when available. Hardware validation on NVIDIA servers remains outstanding.
+
+Recording analysis provides per-GPU summaries, comparison of recorded runs and
+a jump to the earliest VRAM peak. See [recording and playback](gputaskman-qt6/README.md#recording-and-playback).
 
 ## Changes in 0.4.5-1
 
@@ -22,12 +32,13 @@ is claimed for this frontend.
 
 ## Install
 
-Download the DEB and `SHA256SUMS` from the
-[GitHub release](https://github.com/nojan01/gputaskman-qt6/releases/tag/v0.4.5-1).
-Close the previous GUI instance, then install:
+Download the DEB and checksums from the
+[GitHub releases](https://github.com/nojan01/gputaskman-qt6/releases), or build
+the package locally using the instructions below. Close the previous GUI
+instance, then install:
 
 ```sh
-sudo apt install ./gputaskman-qt6_0.4.5-1_amd64.deb
+sudo apt install ./gputaskman-qt6_0.4.6-2_amd64.deb
 ```
 
 Launch **GPU Task Manager (Qt 6)** in the application menu or run `gputaskman-qt6`.
@@ -120,7 +131,7 @@ in `build_deb.py`. The repository keeps the MIT upstream source separately.
 cd gputaskman-qt6
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.5
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.6
 QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
@@ -146,4 +157,4 @@ workflow activation requires workflow-write permission. See [CI status](docs/CI.
 
 ## Version numbering
 
-Qt releases follow the integrated upstream collector version (currently 0.4.5). Debian package revisions (`0.4.5-1`, `0.4.5-2`, ...) identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.
+Qt builds follow the integrated upstream collector version (currently 0.4.6). Debian package revisions identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.

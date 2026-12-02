@@ -71,6 +71,20 @@ class FleetTests(unittest.TestCase):
     def make_fleet(self,count=4,factory=FakeCollector):
         self.adapters=[adapter(i) for i in range(count)];self.records=records(count)
         return Fleet(lambda:self.adapters,factory,lambda adapters:identify_adapters(adapters,self.records,[]))
+    def test_nvml_free_and_reserved_are_preserved_in_snapshot(self):
+        class MemoryCollector(FakeCollector):
+            def sample(self):
+                snap=super().sample()
+                snap.nv.mem_free=0
+                snap.nv.mem_reserved=None
+                return snap
+        fleet=self.make_fleet(1,MemoryCollector)
+        fleet.sync()
+        snapshots,errors=fleet.sample()
+        self.assertFalse(errors)
+        self.assertEqual(snapshots[0]['device']['mem_free'],0)
+        self.assertIsNone(snapshots[0]['device']['mem_reserved'])
+        fleet.close()
     def test_unlimited_scan_budget_survives_inventory_refresh(self):
         fleet=self.make_fleet()
         fleet.budget=None

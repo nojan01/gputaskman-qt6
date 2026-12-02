@@ -58,6 +58,22 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.memory_plot.values[-1][1],message['snapshot']['vram_used'])
         self.assertEqual(self.window.memory_plot.unit,'bytes')
         self.assertIn('visible-client sum',self.window.cards['vram'].note.text())
+    def test_nvml_memory_fields_show_reported_values_without_guessing(self):
+        frame=demo_message(time.time(),0)
+        frame['gpus'][0]['vendor']='NVIDIA'
+        frame['snapshot']['gpu_identity']=frame['gpus'][0]
+        device=frame['snapshot']['device']
+        device.update(mem_free=0,mem_reserved=1<<30)
+        self.window.receive(frame)
+        text=self.window.diagnostics.toPlainText()
+        self.assertIn('NVML free GPU memory\n0 B',text)
+        self.assertIn('NVML reserved GPU memory\n1.00 GB',text)
+        device.pop('mem_free');device['mem_reserved']=None
+        self.window.receive(frame)
+        text=self.window.diagnostics.toPlainText()
+        self.assertIn('NVML free GPU memory\nn/a',text)
+        self.assertIn('NVML reserved GPU memory\nn/a',text)
+
     def test_memory_fallback_and_single_chart_preserve_absolute_usage(self):
         message=demo_message(time.time(),0);message['snapshot']['vram_total']=None
         self.window.receive(message);self.window.focus_metric(1)
@@ -100,6 +116,23 @@ class GuiTests(unittest.TestCase):
         for expected in ['Generation rate (derived): 0.0 tok/s','Prompt rate (derived): n/a',
                          'Historical model buffer records','/old/log','GPU <A>','42 B','unparseable']:
             self.assertIn(expected,text)
+
+    def test_server_sleep_state_is_runtime_reported(self):
+        w=self.window
+        frame=demo_message(time.time(),0)
+        server={'kind':'llama-server','sleeping':True}
+        frame['snapshot']['processes'][0]['llm']={'server':server}
+        for state,expected in [(True,'Sleeping (reported by the runtime).'),
+                               (False,'Awake (reported by the runtime).'),
+                               (None,None)]:
+            server['sleeping']=state
+            w.receive(frame)
+            for i in range(w.table.rowCount()):
+                if w.table.item(i,0).text()=='17412':w.table.selectRow(i)
+            w.process_selected()
+            text=w.details.toPlainText()
+            if expected:self.assertIn(expected,text)
+            else:self.assertNotIn('Server state',text)
 
     def test_empty_process_list_retains_failure_reason(self):
         frame=demo_message(time.time(),0)

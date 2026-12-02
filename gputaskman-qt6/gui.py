@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabe
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QTextBrowser,
     QSpinBox, QSplitter, QLineEdit, QFileDialog, QMessageBox, QDialog, QSizePolicy)
 
+from recording_analysis import AnalysisDialog, compare_runs, fleet_runs, load_recording, peak_index
+
 PALETTE = {'bg':'#1d2021','surface':'#25292a','raised':'#2c3233','line':'#364244',
     'text':'#e9f0f1','muted':'#95a6ad','cyan':'#20d9ef','green':'#39d353',
     'purple':'#b77aff','amber':'#ffb52e','red':'#ff6257','blue':'#38bdf8','yellow':'#f3d34a'}
@@ -227,7 +229,7 @@ class Window(QMainWindow):
         super().__init__()
         self.demo=demo;self.demo_gpus=demo_gpus;self.worker_override=worker;self.proc=None;self.buffer=b'';self.last=None
         self.pending_gap=False;self.paused=False;self.elevated=os.geteuid()==0 or not standard_access;self.stopping=False;self.rows=[];self.last_received=0
-        self.record_file=None;self.replay_frames=None;self.replay_index=0;self.record_deadline=None
+        self.record_file=None;self.replay_frames=None;self.replay_runs=[];self.replay_index=0;self.record_deadline=None
         self.record_timer=QTimer(self);self.record_timer.setInterval(250);self.record_timer.timeout.connect(self.check_recording_duration)
         self.replay_timer=QTimer(self);self.replay_timer.setSingleShot(True);self.replay_timer.timeout.connect(self.replay_step)
         self.settings=QSettings('gputaskman','Qt6')
@@ -253,7 +255,7 @@ class Window(QMainWindow):
             button.clicked.connect(lambda _,i=index:self.navigate(i));side.addWidget(button);self.nav.append(button)
         side.addStretch()
         side.addWidget(label('QT 6 EDITION','Eyebrow'))
-        sub=label('Qt version 0.4.5\nBuilt on gputaskman 0.4.5','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
+        sub=label('Qt version 0.4.6\nBuilt on gputaskman 0.4.6','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
         help_button=QPushButton('Help & licenses');help_button.clicked.connect(self.help);side.addWidget(help_button)
         outer.addWidget(sidebar)
         content=QWidget();body=QVBoxLayout(content);body.setContentsMargins(14,12,14,8) if self.compact else body.setContentsMargins(26,22,26,12);body.setSpacing(8 if self.compact else 15)
@@ -287,6 +289,12 @@ class Window(QMainWindow):
         self.record_duration=QSpinBox();self.record_duration.setRange(0,10080);self.record_duration.setSuffix(' min');self.record_duration.setSpecialValueText('Unlimited');self.record_duration.setToolTip('Elapsed wall-clock time, including pauses. 0 means unlimited; maximum 7 days.')
         recording_options.addWidget(self.record_duration)
         self.record_status=label('','Muted');self.record_status.setWordWrap(True);recording_options.addWidget(self.record_status,1);body.addLayout(recording_options)
+        analysis_controls=QHBoxLayout()
+        self.peak_button=QPushButton('Jump to VRAM peak');self.peak_button.setToolTip('Jump to the earliest peak for the selected GPU and run (P).')
+        self.peak_button.setEnabled(False);self.peak_button.clicked.connect(self.jump_to_peak);analysis_controls.addWidget(self.peak_button)
+        self.analysis_button=QPushButton('Summary / compare')
+        self.analysis_button.clicked.connect(self.show_recording_analysis);analysis_controls.addWidget(self.analysis_button)
+        analysis_controls.addStretch();body.addLayout(analysis_controls)
         self.notice=label('');self.notice.setWordWrap(True);self.notice.setStyleSheet('color:#ffca73; background:#332c21; border:1px solid #58492d; border-radius:5px; padding:8px;');self.notice.hide();body.addWidget(self.notice)
         self.pages=QStackedWidget();body.addWidget(self.pages,1)
         self.build_overview();self.build_performance();self.build_processes();self.build_diagnostics();self.build_fleet()
@@ -296,7 +304,7 @@ class Window(QMainWindow):
         self.statusBar().showMessage('Local monitoring only · unavailable readings remain n/a')
         self.navigate(0)
         self.shortcuts=[]
-        for key,callback in [('Space',lambda:self.pause_button.click()),('F1',self.help),('Ctrl+R',self.restart),('Ctrl+P',lambda:self.navigate(2))]:
+        for key,callback in [('Space',lambda:self.pause_button.click()),('F1',self.help),('Ctrl+R',self.restart),('Ctrl+P',lambda:self.navigate(2)),('P',self.jump_to_peak)]:
             shortcut=QShortcut(QKeySequence(key),self);shortcut.activated.connect(callback);self.shortcuts.append(shortcut)
         self.timer=QTimer(self);self.timer.timeout.connect(self.check_stale);self.timer.start(1000)
         if demo:
@@ -340,23 +348,14 @@ class Window(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,'Open recording','','GPU recording (*.jsonl)')
         if not path:return
         try:
-            if Path(path).stat().st_size>256*1024*1024:raise ValueError('Recording exceeds the 256 MB playback limit.')
-            with open(path,encoding='utf-8') as stream:
-                header=json.loads(stream.readline())
-                if header.get('format')!='gputaskman-recording' or header.get('version')!=1:raise ValueError('Unsupported recording format.')
-                frames=[json.loads(line) for line in stream if line.strip()]
-            previous=None
-            for frame in frames:
-                stamp=frame.get('taken')
-                if not isinstance(stamp,(int,float)) or not math.isfinite(stamp) or (previous is not None and stamp<previous):raise ValueError('Invalid recording timestamps.')
-                if not isinstance(frame.get('gpus'),list) or not isinstance(frame.get('snapshots'),list):raise ValueError('Invalid GPU frame.')
-                previous=stamp
-            if not frames:raise ValueError('Recording contains no samples.')
+            runs,frames=load_recording(path)
+            if frames is None:raise ValueError('Playback requires a Qt fleet recording; upstream recordings can be compared in analysis.')
         except (OSError,ValueError,TypeError,AttributeError) as error:
             QMessageBox.warning(self,'Cannot open recording',str(error));return
         self.stop_recording();self.stop_process()
         if self.demo:self.demo_timer.stop()
-        self.replay_frames=frames;self.record_duration.setEnabled(False);self.record_button.setEnabled(False);self.rate.setEnabled(False);self.access.setEnabled(False)
+        self.replay_frames=frames;self.replay_runs=runs;self.peak_button.setEnabled(bool(runs))
+        self.record_duration.setEnabled(False);self.record_button.setEnabled(False);self.rate.setEnabled(False);self.access.setEnabled(False)
         self.return_button.setEnabled(True);self.rewind_button.setEnabled(True);self.gpu.setEnabled(True)
         self.rewind_recording()
     def reset_session(self):
@@ -367,6 +366,35 @@ class Window(QMainWindow):
         if self.replay_frames is None:return
         self.replay_timer.stop();self.reset_session();self.replay_index=0;self.paused=False
         self.pause_button.setChecked(False);self.pause_button.setText('Ⅱ  Pause');self.replay_step()
+    def show_recording_analysis(self):
+        runs=self.replay_runs
+        if not runs:
+            path,_=QFileDialog.getOpenFileName(self,'Open recording for analysis','','GPU recording (*.jsonl);;All files (*)')
+            if not path:return
+            try:
+                runs,_=load_recording(path)
+                if not runs:raise ValueError('Recording contains no GPU samples.')
+            except (OSError,ValueError,TypeError,AttributeError) as error:
+                QMessageBox.warning(self,'Cannot open recording',str(error));return
+        AnalysisDialog(runs,self,self.gpu.currentData()).exec()
+    def jump_to_peak(self):
+        if self.replay_frames is None or isinstance(QApplication.focusWidget(),QLineEdit):return
+        selected=self.gpu.currentData()
+        index=max(0,self.replay_index-1)
+        runs=[run for run in self.replay_runs if run['identity'].get('id')==selected and index in run['indexes']]
+        if not runs:
+            self.statusBar().showMessage('No recorded run for the selected GPU at this point.',5000);return
+        target=peak_index(runs[0])
+        if target is None:
+            self.statusBar().showMessage('No recorded GPU memory in this run.',5000);return
+        self.replay_timer.stop();self.reset_session();self.paused=True
+        self.pause_button.setChecked(True);self.pause_button.setText('▶  Resume')
+        self.receive(self.replay_frames[target])
+        selected_index=self.gpu.findData(selected)
+        if selected_index>=0:self.gpu.setCurrentIndex(selected_index)
+        self.replay_index=target+1
+        self.access.setEnabled(False);self.live.setText('Ⅱ  Playback paused')
+        self.record_status.setText(f'VRAM peak · Playback {self.replay_index}/{len(self.replay_frames)} · '+datetime.datetime.fromtimestamp(self.replay_frames[target]['taken']).isoformat(sep=' ',timespec='seconds'))
     def replay_step(self):
         if self.replay_frames is None or self.paused:return
         if self.replay_index>=len(self.replay_frames):
@@ -380,7 +408,7 @@ class Window(QMainWindow):
         else:self.live.setText('■  Playback finished')
     def return_live(self):
         if self.replay_frames is None:return
-        self.replay_timer.stop();self.replay_frames=None;self.reset_session();self.paused=False
+        self.replay_timer.stop();self.replay_frames=None;self.replay_runs=[];self.peak_button.setEnabled(False);self.reset_session();self.paused=False
         self.pause_button.setChecked(False);self.pause_button.setText('Ⅱ  Pause')
         self.record_duration.setEnabled(True);self.record_button.setEnabled(True);self.rate.setEnabled(True);self.return_button.setEnabled(False);self.rewind_button.setEnabled(False);self.record_status.clear()
         if self.demo:self.demo_timer.start(1000)
@@ -759,6 +787,10 @@ class Window(QMainWindow):
             text+='<h3>Runtime / estimated memory breakdown</h3><p>Model files and runtime logs can span GPUs. These sizes are not measured per-device model placement and do not independently prove current GPU residency.</p>'
             for part in llm['segments']:text+='<p>'+esc(part.get('label') or part.get('kind'))+': '+memory(part.get('bytes'))+'</p>'
         server=llm.get('server') or {}
+        if server.get('sleeping') is True:
+            text+='<h3>Server state</h3><p>Sleeping (reported by the runtime).</p>'
+        elif server.get('sleeping') is False:
+            text+='<h3>Server state</h3><p>Awake (reported by the runtime).</p>'
         rates=('prompt_tok_s','gen_tok_s')
         vllm=server.get('kind')=='vllm'
         if vllm or any(server.get(k) is not None for k in ('requests_running','requests_waiting','kv_cache_usage')):
@@ -800,6 +832,9 @@ class Window(QMainWindow):
         fields=[('GPU',gpu_display_name(data.get('gpu') or nv.get('name'))),('GPU UUID',identity.get('uuid')),('PCI bus address',identity.get('pci_bus_id')),('Board serial (if reported)',identity.get('serial')),('Identity source',identity.get('identity_source')),('Application GPU index',identity.get('index')),('NVML index (may differ)',identity.get('nvml_index')),('Collector version',self.last_frame.get('collector_version')),('Collection cycle (ms)',self.last_frame.get('sample_ms')),('Backend',data.get('backend')),('Driver',data.get('driver')),('CUDA',data.get('cuda')),
                 ('Telemetry source',nv.get('source')),('GPU memory note',data.get('memory_note')),('Counters',data.get('counter_status')),
                 ('Process scan',data.get('process_status')),('WSL split',data.get('wsl_split')),('Throttle reasons',', '.join(nv.get('throttle') or []))]
+        if identity.get('vendor')=='NVIDIA' or str(nv.get('source') or '').startswith('NVML'):
+            fields.extend([('NVML free GPU memory',memory(nv.get('mem_free'))),
+                           ('NVML reserved GPU memory',memory(nv.get('mem_reserved')))])
         text='<h2>Device & measurement provenance</h2>'
         for title,value in fields:
             if value is not None and value!='':text+=f'<p><b>{html.escape(title)}</b><br>{html.escape(str(value))}</p>'
@@ -824,7 +859,7 @@ class Window(QMainWindow):
             except OSError as e:QMessageBox.warning(self,'Export failed',str(e))
     def help(self):
         dialog=QDialog(self);dialog.setWindowTitle('Help & licenses');dialog.resize(780,620);lay=QVBoxLayout(dialog);text=QTextBrowser();text.setOpenExternalLinks(True)
-        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.4.5, with an original dark interface and independent GPU views.</p>
+        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.4.6, with an original dark interface and independent GPU views.</p>
 <h2>Navigation</h2><p><b>Overview</b>: key readings and histories. <b>Performance</b>: all metrics or a single full-width chart. <b>All GPUs</b>: independent per-device readings and identities, including offline devices. Click any chart to focus it. <b>Processes</b>: sortable GPU process list, search and inspection. <b>Diagnostics</b>: counter availability and provenance.</p>
 <p><b>Space</b> pause/resume · <b>Ctrl+R</b> reconnect · <b>Ctrl+P</b> processes · <b>F1</b> help.</p>
 <h2>Full access</h2><p>The window runs as your user. Startup asks Polkit for full access; use --standard-access to skip it. “Enable full access” also asks Polkit to start only the read-only collector as root. Cancelling keeps standard access. Root shells need no further authentication. No kernel security settings are modified.</p>
@@ -853,6 +888,8 @@ class Window(QMainWindow):
             return
         try:
             assert self.last and self.table.rowCount()>0
+            runs=fleet_runs([demo_fleet_message(time.time()+i,i,1) for i in range(2)])
+            assert peak_index(runs[0]) is not None and 'Peak device VRAM' in compare_runs(runs[0],runs[0])
             for i in range(5):self.navigate(i)
             assert len(self.fleet_cards)==self.demo_gpus
             self.search.setText('llama');assert any(not self.table.isRowHidden(i) for i in range(self.table.rowCount()))
@@ -898,7 +935,7 @@ def demo_fleet_message(ts,index,count=1):
 
 def main():
     parser=argparse.ArgumentParser(description='GPU Task Manager, Qt 6 frontend')
-    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.4.5 (upstream collector 0.4.5)')
+    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.4.6 (upstream collector 0.4.6)')
     parser.add_argument('--demo',action='store_true',help='show clearly labeled synthetic readings')
     parser.add_argument('--standard-access',action='store_true',help='start without requesting administrator access')
     parser.add_argument('--demo-gpus',type=int,default=1,help='number of synthetic GPUs in demo mode')

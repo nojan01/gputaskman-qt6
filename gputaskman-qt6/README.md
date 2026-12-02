@@ -1,12 +1,19 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.4.5 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.4.6 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
 **Primary targets: Debian 13.7 and Ubuntu 26.04, amd64.** Linux Mint 22.3 and
 Ubuntu 24.04 remain secondary compatibility targets. No Windows/macOS support
 is claimed for this frontend.
+
+## Collector update 0.4.6
+
+Linux NVIDIA device memory prefers NVML v2. Diagnostics show NVML-reported free
+and reserved memory separately, including `n/a` when unavailable. The collector
+also avoids waking eligible sleeping llama-server instances; process details
+show the runtime-reported sleeping state when available.
 
 ## Changes in 0.4.5-1
 
@@ -14,12 +21,13 @@ The collector's `--once` mode scans every eligible process. Live updates continu
 
 ## Install
 
-Download the DEB and `SHA256SUMS` from the
-[GitHub release](https://github.com/nojan01/gputaskman-qt6/releases).
-Close the previous GUI instance, then install:
+Download the DEB and checksums from the
+[GitHub releases](https://github.com/nojan01/gputaskman-qt6/releases), or build
+the package locally using the instructions below. Close the previous GUI
+instance, then install:
 
 ```sh
-sudo apt install ./gputaskman-qt6_0.4.5-1_amd64.deb
+sudo apt install ./gputaskman-qt6_0.4.6-2_amd64.deb
 ```
 
 Launch **GPU Task Manager (Qt 6)** in the application menu or run `gputaskman-qt6`.
@@ -111,7 +119,7 @@ in `build_deb.py`. The repository keeps the MIT upstream source separately.
 ```sh
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.5
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.6
 QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
@@ -136,16 +144,18 @@ behavior and observed behavior when reporting a GPU-specific problem.
 
 Use **Record** to stream complete all-GPU samples to a JSONL file, and **Stop recording** to finish. Recording follows the refresh rate; pausing acquisition also pauses recording. Files are flushed after every sample. They contain hardware identifiers, process details and potentially local paths/model names; share deliberately.
 
-**Open recording** stops the live collector and replays the saved samples using original time intervals. All views and per-GPU histories remain available. Use Pause/Resume, Rewind and 0.5×/1×/2×/4× speed (applied to the next scheduled interval). The timestamp and sample position appear beside the controls. Return to live restarts acquisition and may require authentication. Playback does not require elevated access. Playback currently loads files up to 256 MB into memory; recording streams to disk without this size limit. No random seeking or CSV export is included.
+**Open recording** stops the live collector and replays the saved samples using original time intervals. All views and per-GPU histories remain available. Use Pause/Resume, Rewind and 0.5×/1×/2×/4× speed (applied to the next scheduled interval). **Jump to VRAM peak** (P) pauses at the earliest maximum for the selected GPU and current run. The timestamp and sample position appear beside the controls. Return to live restarts acquisition and may require authentication. Playback does not require elevated access. Playback currently loads files up to 256 MB into memory; recording streams to disk without this size limit. No general random seeking or CSV export is included.
+
+**Summary / compare** analyzes saved Qt fleet recordings or upstream JSONL recordings without collecting data. Select each GPU/run independently, including two runs from the same file. Summaries show averages, peaks and the VRAM peak time; mixed temperature or power sources are labeled. Comparisons show device and measured process-group peaks and optionally estimate time strictly above a VRAM threshold. Missing readings break coverage and never become zero; incompatible adapter identities are rejected and weak matches are reported. Analysis uses temporary local files for comparison and removes them afterward.
 
 Recording duration can be set from 1 to 10080 minutes (7 days); 0 / Unlimited keeps recording until stopped. The countdown uses elapsed monotonic time, including acquisition pauses. At expiry the file closes automatically while live monitoring continues. The duration is locked during recording and playback.
 
 ## AppImage
 
-Download GPU-Task-Manager-0.4.5-1-x86_64.AppImage, mark executable and run. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB (trusted collector + Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.38, working desktop graphics libraries and host GPU drivers.
+The AppImage build produces GPU-Task-Manager-0.4.6-2-x86_64.AppImage. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB (trusted collector + Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.38, working desktop graphics libraries and host GPU drivers.
 
 AppImage runtime notices/build information are in third-party/appimage; corresponding runtime/libfuse sources are a separate release asset. To build, run build_deb.py then build_appimage.py --appimagetool /path/to/appimagetool --runtime-file /path/to/runtime-x86_64.
 
-## Local update 0.4.5-1
+## Local update 0.4.6-2
 
-Collector v0.4.5 (commit 43dcc85dae16ef95055b11ce3a193664d77f24cb) is bundled from the unmodified upstream source. Qt/PySide6 remains 6.8.3. The compact startup layout also supports 800×600 iLO7 consoles; a scroll area keeps controls reachable on the smallest screens. Multi-GPU views, recording/playback, identities and the dark theme are retained. Physical multi-GPU server validation is still required.
+Collector v0.4.6 (commit edd4f901c1058ebb74e65cf86b83ac51b47af88c) is bundled from the unmodified upstream source. Qt/PySide6 remains 6.8.3. The compact startup layout also supports 800×600 iLO7 consoles; a scroll area keeps controls reachable on the smallest screens. Multi-GPU views, recording/playback, identities and the dark theme are retained. Physical NVIDIA and multi-GPU server validation is still required.
