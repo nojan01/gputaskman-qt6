@@ -1,15 +1,16 @@
 {
-  "python": "3.12.3",
+  "python": "3.12.16",
   "glibc": [
     "glibc",
-    "2.39"
+    "2.34"
   ],
+  "build_host": "AlmaLinux 9 container",
   "PySide6_Essentials": "6.8.3",
   "shiboken6": "6.8.3",
   "Qt": "6.8.3",
-  "Qt_build": "Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 10.3.1 20210422 (Red Hat 10.3.1-1)) [Python limited API 3.12.3]",
+  "Qt_build": "Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 10.3.1 20210422 (Red Hat 10.3.1-1))",
   "PyInstaller": "6.22.3",
-  "collector": "0.4.6",
-  "upstream_commit": "edd4f901c1058ebb74e65cf86b83ac51b47af88c",
-  "package_version": "0.4.6-2"
+  "collector": "0.6.0",
+  "upstream_commit": "0abfb22de6d59fec7f045284a089d7a1bf9d4c1a",
+  "package_version": "0.6.0-1"
 }

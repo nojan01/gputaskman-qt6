@@ -1,15 +1,38 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.4.6 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.6.0 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
-**Primary targets: Debian 13.7 and Ubuntu 26.04, amd64.** Linux Mint 22.3 and
-Ubuntu 24.04 remain secondary compatibility targets. No Windows/macOS support
+**Targets (amd64): Debian 13, Linux Mint 22.3, LMDE 7, the current Linux Mint
+beta and AlmaLinux 9** (DEB, RPM and AppImage). Ubuntu 24.04/26.04 use the same
+DEB. The binaries are built on AlmaLinux 9 (glibc 2.34). No Windows/macOS support
 is claimed for this frontend.
 
 ![All GPUs — synthetic demo data](docs/all-gpus.png)
 ![Performance view showing live Tesla T4 metrics](docs/performance-tesla-t4.png)
+
+## Update 0.6.0
+
+Collector updated to the unmodified upstream gputaskman v0.6.0 (commit
+`0abfb22de6d59fec7f045284a089d7a1bf9d4c1a`). Based on the Qt frontend 0.5.2. Relevant for Linux/NVIDIA:
+
+- If NVML cannot read per-process GPU utilization (anything other than
+  `NVML_ERROR_NOT_FOUND`, e.g. no permission or not supported), process GPU%
+  now shows **n/a** with a reason instead of a misleading 0 %. Memory values
+  remain measured.
+- Further upstream changes (multi-GPU llama.cpp VRAM notes, MLX/Hugging Face
+  model names, macOS) do not change the Qt interface.
+
+Packages: DEB for Debian 13 / Linux Mint 22.3 / LMDE 7 / newer Mint and Ubuntu,
+RPM for AlmaLinux 9, plus a portable AppImage. All are built from one bundle on
+AlmaLinux 9 (glibc 2.34). Physical NVIDIA server validation is still required.
+
+## Update 0.5.2
+
+- Unattributed GPU memory on the Processes page (device usage minus measured process memory).
+- Optional vLLM endpoints (`--vllm-endpoint HOST_PID=http://127.0.0.1:PORT` or **vLLM endpoints…**).
+- `gputaskman-qt6 --report-viewer [FILE]` opens the lightweight TXT / JSON report reader.
 
 ## Collector update 0.4.6
 
@@ -38,7 +61,10 @@ the package locally using the instructions below. Close the previous GUI
 instance, then install:
 
 ```sh
-sudo apt install ./gputaskman-qt6_0.4.6-2_amd64.deb
+# Debian 13, Linux Mint 22.3 / LMDE 7 / newer Mint, Ubuntu
+sudo apt install ./gputaskman-qt6_0.6.0-1_amd64.deb
+# AlmaLinux 9 / RHEL 9
+sudo dnf install ./gputaskman-qt6-0.6.0-1.el9.x86_64.rpm
 ```
 
 Launch **GPU Task Manager (Qt 6)** in the application menu or run `gputaskman-qt6`.
@@ -123,15 +149,16 @@ or PyQt6 are bundled.
 
 ## Build and test
 
-Use an amd64 Ubuntu 24.04 / Mint 22.3 build host with Python 3.12, `binutils`,
-`dpkg`, development desktop libraries and the system runtime dependencies listed
-in `build_deb.py`. The repository keeps the MIT upstream source separately.
+Release binaries are built in an AlmaLinux 9 container (glibc 2.34, Python 3.12,
+`binutils`, `rpm-build`) so they run on all targets; `build_deb.py` needs `dpkg-deb`,
+`gputaskman-el9.spec` builds the RPM. Any amd64 host with Python 3.12 works for
+development. The repository keeps the MIT upstream source separately.
 
 ```sh
 cd gputaskman-qt6
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.6
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.6.0
 QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
@@ -157,4 +184,4 @@ workflow activation requires workflow-write permission. See [CI status](docs/CI.
 
 ## Version numbering
 
-Qt builds follow the integrated upstream collector version (currently 0.4.6). Debian package revisions identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.
+Qt builds follow the integrated upstream collector version (currently 0.6.0). Debian package revisions identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.

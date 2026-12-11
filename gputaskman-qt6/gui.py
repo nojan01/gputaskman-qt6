@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -19,8 +20,9 @@ from PySide6.QtGui import QIcon, QColor, QFont, QPainter, QPainterPath, QPen, QL
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QComboBox, QStackedWidget, QScrollArea,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QTextBrowser,
-    QSpinBox, QSplitter, QLineEdit, QFileDialog, QMessageBox, QDialog, QSizePolicy)
+    QSpinBox, QSplitter, QLineEdit, QFileDialog, QMessageBox, QDialog, QSizePolicy, QInputDialog)
 
+from report_viewer import ReportViewer
 from recording_analysis import AnalysisDialog, compare_runs, fleet_runs, load_recording, peak_index
 
 PALETTE = {'bg':'#1d2021','surface':'#25292a','raised':'#2c3233','line':'#364244',
@@ -89,6 +91,36 @@ def memory(value):
 
 def percent(used, total):
     return 100*used/total if used is not None and total else None
+
+def unattributed_vram(data):
+    used, attributed = data.get('vram_used'), data.get('attributed')
+    if used is None or attributed is None or used < attributed:
+        return None
+    return used - attributed
+
+def parse_vllm_endpoints(values):
+    """Same contract as gputaskman 0.6.0: HOST_PID=http://127.0.0.1:PORT, unique PIDs and ports."""
+    pids,ports,out=set(),set(),[]
+    for value in values:
+        match=re.fullmatch(r'([1-9][0-9]{0,9})=http://127\.0\.0\.1:([0-9]{1,5})/?',value.strip())
+        if not match or int(match[1])>2**31-1 or not 1<=int(match[2])<=65535:
+            raise ValueError('Expected HOST_PID=http://127.0.0.1:PORT')
+        pid,port=int(match[1]),int(match[2])
+        if pid in pids or port in ports:raise ValueError('Each PID and each endpoint may be used only once.')
+        pids.add(pid);ports.add(port);out.append(f'{pid}=http://127.0.0.1:{port}')
+    return out
+
+def vllm_endpoint_text(reading):
+    parts=[f"vLLM host PID {reading.get('host_pid')} → {reading.get('endpoint')} (user-supplied association)"]
+    if reading.get('unavailable_reason'):parts.append('unavailable: '+str(reading['unavailable_reason']))
+    server=reading.get('server')
+    if server:
+        if server.get('models'):parts.append('models: '+', '.join(str(m) for m in server['models']))
+        usage=server.get('kv_cache_usage')
+        parts+=['running '+number(server.get('requests_running')),'waiting '+number(server.get('requests_waiting')),
+                'KV-cache pool '+number(usage*100 if usage is not None else None,'%'),
+                'prompt '+number(server.get('prompt_tok_s'),'tok/s',1),'generation '+number(server.get('gen_tok_s'),'tok/s',1)]
+    return ' · '.join(parts)
 
 def label(text='', name=None):
     w=QLabel(text)
@@ -225,8 +257,9 @@ class NumericItem(QTableWidgetItem):
         return super().__lt__(other)
 
 class Window(QMainWindow):
-    def __init__(self, demo=False, worker=None, screenshot=None, self_test=False, standard_access=False, demo_gpus=1):
+    def __init__(self, demo=False, worker=None, screenshot=None, self_test=False, standard_access=False, demo_gpus=1, vllm_endpoints=None):
         super().__init__()
+        self.vllm_endpoints=list(vllm_endpoints or []);self.vllm_error=None
         self.demo=demo;self.demo_gpus=demo_gpus;self.worker_override=worker;self.proc=None;self.buffer=b'';self.last=None
         self.pending_gap=False;self.paused=False;self.elevated=os.geteuid()==0 or not standard_access;self.stopping=False;self.rows=[];self.last_received=0
         self.record_file=None;self.replay_frames=None;self.replay_runs=[];self.replay_index=0;self.record_deadline=None
@@ -255,7 +288,7 @@ class Window(QMainWindow):
             button.clicked.connect(lambda _,i=index:self.navigate(i));side.addWidget(button);self.nav.append(button)
         side.addStretch()
         side.addWidget(label('QT 6 EDITION','Eyebrow'))
-        sub=label('Qt version 0.4.6\nBuilt on gputaskman 0.4.6','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
+        sub=label('Qt version 0.6.0\nBuilt on gputaskman 0.6.0','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
         help_button=QPushButton('Help & licenses');help_button.clicked.connect(self.help);side.addWidget(help_button)
         outer.addWidget(sidebar)
         content=QWidget();body=QVBoxLayout(content);body.setContentsMargins(14,12,14,8) if self.compact else body.setContentsMargins(26,22,26,12);body.setSpacing(8 if self.compact else 15)
@@ -450,7 +483,10 @@ class Window(QMainWindow):
         page=QWidget();lay=QVBoxLayout(page);lay.setContentsMargins(0,0,0,0)
         tools=QHBoxLayout();tools.addWidget(label('GPU PROCESSES','Eyebrow'));tools.addStretch()
         self.search=QLineEdit();self.search.setPlaceholderText('Filter by process, PID, runtime…');self.search.setMaximumWidth(340);self.search.textChanged.connect(self.filter_rows);tools.addWidget(self.search)
+        endpoints=QPushButton('vLLM endpoints…');endpoints.setToolTip('Optional, as in gputaskman 0.6.0: read runtime metrics from a local vLLM server for a host PID you assign.');endpoints.clicked.connect(self.edit_vllm_endpoints);tools.addWidget(endpoints)
         export=QPushButton('Export snapshot');export.clicked.connect(self.export);tools.addWidget(export);lay.addLayout(tools)
+        self.unattributed_note=label('', 'Muted');self.unattributed_note.setWordWrap(True);lay.addWidget(self.unattributed_note)
+        self.vllm_note=label('', 'Muted');self.vllm_note.setWordWrap(True);self.vllm_note.hide();lay.addWidget(self.vllm_note)
         self.table=QTableWidget(0,9);self.table.setHorizontalHeaderLabels(['PID','Process','Kind','GPU memory','GPU','Shared','RAM','CPU','Runtime'])
         self.table.setAlternatingRowColors(True);self.table.setShowGrid(False);self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -513,6 +549,18 @@ class Window(QMainWindow):
     def clear_histories(self):
         for p in [self.main_plot,self.memory_plot,self.ram_plot,*self.plots,self.single_plot]:p.clear()
         self.last=None;self.table.setRowCount(0);self.details.clear()
+    def edit_vllm_endpoints(self):
+        text,ok=QInputDialog.getMultiLineText(self,'vLLM endpoints',
+            'One mapping per line: HOST_PID=http://127.0.0.1:PORT\nUser-supplied association; only keyless loopback GET requests are made. Leave empty to disable.',
+            '\n'.join(self.vllm_endpoints))
+        if not ok:return
+        try:mappings=parse_vllm_endpoints([line for line in text.splitlines() if line.strip()])
+        except ValueError as error:
+            QMessageBox.warning(self,'vLLM endpoints',str(error));return
+        if mappings!=self.vllm_endpoints:
+            self.vllm_endpoints=mappings;self.vllm_error=None
+            if not mappings:self.vllm_note.hide()
+            self.restart()
     def worker_command(self):
         if self.worker_override:return [str(Path(self.worker_override).resolve())]
         installed=Path('/opt/gputaskman-qt6/collector/gputaskman-collector')
@@ -536,6 +584,7 @@ class Window(QMainWindow):
         process.readyReadStandardError.connect(self.read_worker_stderr)
         process.finished.connect(self.worker_finished);process.errorOccurred.connect(self.worker_error)
         command=self.worker_command()+['--gpu',str(0),'--interval',str(self.rate.currentData() or 1)]
+        for mapping in self.vllm_endpoints:command+=['--vllm-endpoint',mapping]
         if self.elevated and os.geteuid()!=0:
             # Policy matches this exact installed binary; arbitrary interpreters are not authorized.
             command=['/usr/bin/pkexec','--disable-internal-agent']+command
@@ -631,7 +680,7 @@ class Window(QMainWindow):
                     '\nNVML index: '+str(identity.get('nvml_index') if identity.get('nvml_index') is not None else 'not available'),Qt.ItemDataRole.ToolTipRole)
             index=self.gpu.findData(current);self.gpu.setCurrentIndex(max(0,index));self.gpu.blockSignals(False)
         self.selected_gpu_id=self.gpu.currentData()
-        self.update_access(message.get('elevated',False))
+        self.update_access(message.get('elevated',False));self.vllm_error=message.get('vllm_endpoints_error')
         self.live.setText('●  Demo data' if self.demo else '●  Live');self.live.setStyleSheet('color:#39d353;')
         snapshots=message.get('snapshots')
         if snapshots is None:snapshots=[message['snapshot']] if message.get('snapshot') else []
@@ -711,6 +760,15 @@ class Window(QMainWindow):
         clock=nv.get('gfx_clock') if clock_title=='GFX clock' else nv.get('sm_clock')
         self.clock_label.setText(clock_title+'  '+number(clock,'MHz'));self.backend_label.setText('Backend  '+str(data.get('backend','—')).upper())
         self.update_system(data.get('system',{}),time.time(),append=False)
+        unattributed=unattributed_vram(data)
+        self.unattributed_note.setText(
+            'Unattributed GPU memory: '+memory(unattributed)+
+            ' · device usage minus measured process memory; not assigned to a process'
+            if unattributed is not None else 'Unattributed GPU memory: unavailable')
+        lines=[vllm_endpoint_text(r) for r in data.get('vllm_endpoints') or []]
+        if not lines and self.vllm_error:lines=['vLLM endpoints unavailable: '+self.vllm_error]
+        if lines:lines.append('Runtime-reported by the server; not GPU memory and not added to any total.')
+        self.vllm_note.setText('\n'.join(lines));self.vllm_note.setVisible(bool(lines))
         self.populate_processes(data.get('processes',[]));self.populate_diagnostics(data)
         self.statusBar().showMessage('Local monitoring · '+datetime.datetime.now().strftime('%H:%M:%S')+' · '+identity.get('identity_source','session identity')+' · n/a = unavailable')
     def activity_label(self,data,nv):
@@ -859,7 +917,7 @@ class Window(QMainWindow):
             except OSError as e:QMessageBox.warning(self,'Export failed',str(e))
     def help(self):
         dialog=QDialog(self);dialog.setWindowTitle('Help & licenses');dialog.resize(780,620);lay=QVBoxLayout(dialog);text=QTextBrowser();text.setOpenExternalLinks(True)
-        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.4.6, with an original dark interface and independent GPU views.</p>
+        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.6.0, with an original dark interface and independent GPU views.</p>
 <h2>Navigation</h2><p><b>Overview</b>: key readings and histories. <b>Performance</b>: all metrics or a single full-width chart. <b>All GPUs</b>: independent per-device readings and identities, including offline devices. Click any chart to focus it. <b>Processes</b>: sortable GPU process list, search and inspection. <b>Diagnostics</b>: counter availability and provenance.</p>
 <p><b>Space</b> pause/resume · <b>Ctrl+R</b> reconnect · <b>Ctrl+P</b> processes · <b>F1</b> help.</p>
 <h2>Full access</h2><p>The window runs as your user. Startup asks Polkit for full access; use --standard-access to skip it. “Enable full access” also asks Polkit to start only the read-only collector as root. Cancelling keeps standard access. Root shells need no further authentication. No kernel security settings are modified.</p>
@@ -935,20 +993,31 @@ def demo_fleet_message(ts,index,count=1):
 
 def main():
     parser=argparse.ArgumentParser(description='GPU Task Manager, Qt 6 frontend')
-    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.4.6 (upstream collector 0.4.6)')
+    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.6.0 (upstream collector 0.6.0)')
+    parser.add_argument('--report-viewer', nargs='?', const='', metavar='FILE',
+                        help='open the lightweight TXT / JSON report reader')
     parser.add_argument('--demo',action='store_true',help='show clearly labeled synthetic readings')
     parser.add_argument('--standard-access',action='store_true',help='start without requesting administrator access')
     parser.add_argument('--demo-gpus',type=int,default=1,help='number of synthetic GPUs in demo mode')
+    parser.add_argument('--vllm-endpoint',action='append',default=[],metavar='HOST_PID=http://127.0.0.1:PORT',help='read vLLM server metrics for a user-supplied host PID mapping (repeatable)')
     parser.add_argument('--worker',help=argparse.SUPPRESS)
     parser.add_argument('--screenshot',help=argparse.SUPPRESS)
     parser.add_argument('--self-test',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
     if not 1<=args.demo_gpus<=64:parser.error("Demo GPU count must be between 1 and 64.")
+    try:vllm_endpoints=parse_vllm_endpoints(args.vllm_endpoint)
+    except ValueError as error:parser.error('--vllm-endpoint: '+str(error))
     QApplication.setApplicationName('GPU Task Manager Qt6');QApplication.setOrganizationName('gputaskman')
     app=QApplication(sys.argv[:1]);app.setStyle('Fusion');app.setStyleSheet(STYLE)
     icon=Path(__file__).with_name('gputaskman-qt6.svg')
     if not icon.exists():icon=Path('/usr/share/icons/hicolor/scalable/apps/gputaskman-qt6.svg')
     app.setWindowIcon(QIcon(str(icon)))
-    window=Window(args.demo,args.worker,args.screenshot,args.self_test,args.standard_access,args.demo_gpus);window.show()
+    if args.report_viewer is not None:
+        viewer=ReportViewer(args.report_viewer)
+        viewer_icon=Path(__file__).with_name('gpu-report-viewer.svg')
+        if viewer_icon.exists():viewer.setWindowIcon(QIcon(str(viewer_icon)))
+        viewer.show()
+        return app.exec()
+    window=Window(args.demo,args.worker,args.screenshot,args.self_test,args.standard_access,args.demo_gpus,vllm_endpoints);window.show()
     code=app.exec();window.stopping=True;window.stop_process();return code
 if __name__=='__main__':sys.exit(main())

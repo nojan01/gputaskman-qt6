@@ -5,10 +5,10 @@ root = Path(SPECPATH)
 try:
     collector_version = version('gputaskman')
 except PackageNotFoundError:
-    raise SystemExit('Install gputaskman 0.4.6 before building the collector.')
-if collector_version != '0.4.6':
-    raise SystemExit(f'Expected gputaskman 0.4.6 metadata, found {collector_version}.')
-a = Analysis([str(root / 'worker.py')], pathex=[str(root.parent / 'gputaskman-upstream-0.4.6/src')],
+    raise SystemExit('Install gputaskman 0.6.0 before building the collector.')
+if collector_version != '0.6.0':
+    raise SystemExit(f'Expected gputaskman 0.6.0 metadata, found {collector_version}.')
+a = Analysis([str(root / 'worker.py')], pathex=[str(root.parent / 'gputaskman-upstream-0.6.0/src')],
              datas=copy_metadata('gputaskman', recursive=True),
              excludes=['PyQt6', 'PySide6', 'PIL', 'cairosvg'])
 forbidden = ('libnvidia-ml.so', 'libcuda.so', 'libamd_smi.so')

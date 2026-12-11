@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GPU Task Manager (Qt 6)
+Comment=Graphical GPU telemetry, memory and process monitor
+Exec=gputaskman-qt6
+Icon=gputaskman-qt6
+Terminal=false
+Categories=System;Monitor;
+Keywords=GPU;NVIDIA;AMD;Intel;VRAM;

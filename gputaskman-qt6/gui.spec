@@ -2,8 +2,8 @@
 from pathlib import Path
 import os,re,subprocess,posixpath
 root=Path(SPECPATH)
-a=Analysis([str(root/'gui.py')],pathex=[str(root),str(root.parent/'gputaskman-upstream-0.4.6/src')],
-           datas=[(str(root/'gputaskman-qt6.svg'),'.')],
+a=Analysis([str(root/'gui.py')],pathex=[str(root),str(root.parent/'gputaskman-upstream-0.6.0/src')],
+           datas=[(str(root/'gputaskman-qt6.svg'),'.'),(str(root/'gpu-report-viewer.svg'),'.')],
            excludes=['PyQt6','PIL','cairosvg','tkinter','PySide6.QtNetwork','PySide6.QtDBus'])
 plugins={
  'platforms':{'libqoffscreen.so','libqminimal.so','libqxcb.so','libqwayland-egl.so','libqwayland-generic.so'},

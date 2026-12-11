@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/gputaskman-qt6/gui/gputaskman-qt6 "$@"

@@ -27,8 +27,15 @@ def run():
     parser.add_argument('--gpu',type=int,default=0,help='legacy preferred index; all physical GPUs are sampled')
     parser.add_argument('--interval',type=float,default=1)
     parser.add_argument('--once',action='store_true')
+    parser.add_argument('--vllm-endpoint',action='append',default=[],metavar='HOST_PID=http://127.0.0.1:PORT',
+                        help='read vLLM server metrics for a user-supplied host PID mapping (repeatable)')
     args=parser.parse_args()
     if args.gpu<0 or not .25<=args.interval<=60:parser.error('Invalid GPU index or refresh interval.')
+    endpoints=None
+    if args.vllm_endpoint:
+        from gputaskman.vllm_endpoints import EndpointSampler,endpoint_mappings
+        try:endpoints=EndpointSampler(endpoint_mappings(args.vllm_endpoint))
+        except ValueError as error:parser.error(str(error))
     stop=threading.Event();paused=threading.Event();wake=threading.Event();refresh=RefreshControl(args.interval)
     def control():
         for line in sys.stdin:
@@ -54,11 +61,16 @@ def run():
                 system,system_error=None,None
                 try:system=sampler.sample()
                 except Exception as error:system_error=str(error)
-                snapshots,errors=fleet.sample(system,system_error)
+                readings,endpoint_error=None,None
+                if endpoints:
+                    try:readings=endpoints.sample()
+                    except Exception as error:endpoint_error=f'{type(error).__name__}: {error}'
+                snapshots,errors=fleet.sample(system,system_error,readings)
                 message={'protocol':2,'collector_version':COLLECTOR_VERSION,'gpus':list(fleet.known.values()),'snapshots':snapshots,'errors':errors,
                          'elevated':os.geteuid()==0,'taken':time.time(),'sample_ms':round((time.monotonic()-started)*1000,1),'interval_seconds':refresh.interval}
                 if system:message['system']=system_dict(system)
                 if discovery_error:message['discovery_error']=discovery_error
+                if endpoint_error:message['vllm_endpoints_error']=endpoint_error
                 if snapshots:message['snapshot']=next((s for s in snapshots if s['gpu_identity']['index']==args.gpu),snapshots[0])  # legacy clients
                 elif not fleet.known:message['error']=discovery_error or 'No supported physical GPU is detected.'
                 print(json.dumps(message,default=str),flush=True)

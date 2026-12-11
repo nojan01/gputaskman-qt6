@@ -4,7 +4,7 @@ from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QTimer,Qt
-from gui import Window,Plot,demo_message,memory,percent,number,STYLE
+from gui import Window,Plot,demo_message,memory,percent,number,unattributed_vram,parse_vllm_endpoints,STYLE
 app=QApplication.instance() or QApplication([])
 app.setStyle("Fusion");app.setStyleSheet(STYLE)
 
@@ -13,6 +13,34 @@ class GuiTests(unittest.TestCase):
         self.window=Window(demo=True);self.window.demo_timer.stop();self.window.show();app.processEvents()
     def tearDown(self):
         self.window.close();app.processEvents()
+    def test_unattributed_gpu_memory_requires_both_valid_counters(self):
+        frame=demo_message(time.time(),0)
+        frame['snapshot']['vram_used']=8<<30
+        frame['snapshot']['attributed']=6<<30
+        self.window.receive(frame)
+        self.assertIn('2.00 GB',self.window.unattributed_note.text())
+        frame['snapshot']['attributed']=None
+        self.window.receive(frame)
+        self.assertIn('unavailable',self.window.unattributed_note.text())
+        self.assertEqual(unattributed_vram({'vram_used':0,'attributed':0}),0)
+        self.assertIsNone(unattributed_vram({'vram_used':1,'attributed':2}))
+    def test_vllm_endpoints_are_validated_and_shown_separately(self):
+        self.assertEqual(parse_vllm_endpoints([' 1234=http://127.0.0.1:8000/ ']),['1234=http://127.0.0.1:8000'])
+        for bad in (['1=http://10.0.0.1:8000'],['1=https://127.0.0.1:8000'],['1=http://127.0.0.1:0'],
+                    ['1=http://127.0.0.1:8000','1=http://127.0.0.1:8001'],['1=http://127.0.0.1:8000','2=http://127.0.0.1:8000']):
+            with self.assertRaises(ValueError):parse_vllm_endpoints(bad)
+        frame=demo_message(time.time(),0)
+        self.window.receive(frame)
+        self.assertTrue(self.window.vllm_note.isHidden())
+        frame['snapshot']['vllm_endpoints']=[
+            {'host_pid':1234,'endpoint':'http://127.0.0.1:8000','unavailable_reason':None,
+             'server':{'kind':'vllm','models':['m'],'requests_running':0,'requests_waiting':None,'kv_cache_usage':.25,'prompt_tok_s':None,'gen_tok_s':0}},
+            {'host_pid':5678,'endpoint':'http://127.0.0.1:8001','unavailable_reason':'process is gone','server':None}]
+        self.window.receive(frame)
+        text=self.window.vllm_note.text()
+        self.assertFalse(self.window.vllm_note.isHidden())
+        for expected in ('PID 1234','running 0','waiting n/a','KV-cache pool 25%','generation 0.0 tok/s','prompt n/a','unavailable: process is gone','not GPU memory'):
+            self.assertIn(expected,text)
     def test_diagnostics_preserves_scroll_during_live_updates(self):
         w=self.window;w.resize(1024,768);w.navigate(3)
         frame=demo_message(time.time(),0)

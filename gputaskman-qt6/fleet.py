@@ -36,7 +36,7 @@ class Fleet:
                 except Exception as error:self.errors[key]=f'{type(error).__name__}: {error}'
             else:self.collectors[key].scan_budget=budget
         return list(self.known.values())
-    def sample(self,system=None,system_error=None):
+    def sample(self,system=None,system_error=None,vllm_endpoints=None):
         from gputaskman.report import to_json_dict
         snapshots=[];errors=[]
         for key,identity in self.known.items():
@@ -45,6 +45,7 @@ class Fleet:
                 errors.append({'gpu_id':key,'error':self.errors.get(key,'Device unavailable')});continue
             try:
                 snap=collector.sample()
+                if vllm_endpoints:snap.vllm_endpoints=vllm_endpoints
                 for row in snap.procs:
                     hp=system.proc(row.pid,row.detail.create_time) if system and not row.host else None
                     row.ram=hp.rss if hp else None;row.cpu=hp.cpu_pct if hp else None

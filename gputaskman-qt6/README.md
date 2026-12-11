@@ -1,12 +1,29 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.4.6 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.6.0 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
-**Primary targets: Debian 13.7 and Ubuntu 26.04, amd64.** Linux Mint 22.3 and
-Ubuntu 24.04 remain secondary compatibility targets. No Windows/macOS support
+**Targets (amd64): Debian 13, Linux Mint 22.3, LMDE 7, the current Linux Mint
+beta and AlmaLinux 9** (DEB, RPM and AppImage). Ubuntu 24.04/26.04 use the same
+DEB. The binaries are built on AlmaLinux 9 (glibc 2.34). No Windows/macOS support
 is claimed for this frontend.
+
+## Update 0.6.0
+
+Collector updated to the unmodified upstream gputaskman v0.6.0 (commit
+`0abfb22de6d59fec7f045284a089d7a1bf9d4c1a`). Based on the Qt frontend 0.5.2. Relevant for Linux/NVIDIA:
+
+- If NVML cannot read per-process GPU utilization (anything other than
+  `NVML_ERROR_NOT_FOUND`, e.g. no permission or not supported), process GPU%
+  now shows **n/a** with a reason instead of a misleading 0 %. Memory values
+  remain measured.
+- Further upstream changes (multi-GPU llama.cpp VRAM notes, MLX/Hugging Face
+  model names, macOS) do not change the Qt interface.
+
+Packages: DEB for Debian 13 / Linux Mint 22.3 / LMDE 7 / newer Mint and Ubuntu,
+RPM for AlmaLinux 9, plus a portable AppImage. All are built from one bundle on
+AlmaLinux 9 (glibc 2.34). Physical NVIDIA server validation is still required.
 
 ## Collector update 0.4.6
 
@@ -27,7 +44,10 @@ the package locally using the instructions below. Close the previous GUI
 instance, then install:
 
 ```sh
-sudo apt install ./gputaskman-qt6_0.4.6-2_amd64.deb
+# Debian 13, Linux Mint 22.3 / LMDE 7 / newer Mint, Ubuntu
+sudo apt install ./gputaskman-qt6_0.6.0-1_amd64.deb
+# AlmaLinux 9 / RHEL 9
+sudo dnf install ./gputaskman-qt6-0.6.0-1.el9.x86_64.rpm
 ```
 
 Launch **GPU Task Manager (Qt 6)** in the application menu or run `gputaskman-qt6`.
@@ -112,14 +132,15 @@ or PyQt6 are bundled.
 
 ## Build and test
 
-Use an amd64 Ubuntu 24.04 / Mint 22.3 build host with Python 3.12, `binutils`,
-`dpkg`, development desktop libraries and the system runtime dependencies listed
-in `build_deb.py`. The repository keeps the MIT upstream source separately.
+Release binaries are built in an AlmaLinux 9 container (glibc 2.34, Python 3.12,
+`binutils`, `rpm-build`) so they run on all targets; `build_deb.py` needs `dpkg-deb`,
+`gputaskman-el9.spec` builds the RPM. Any amd64 host with Python 3.12 works for
+development. The repository keeps the MIT upstream source separately.
 
 ```sh
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.4.6
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.6.0
 QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
@@ -152,10 +173,23 @@ Recording duration can be set from 1 to 10080 minutes (7 days); 0 / Unlimited ke
 
 ## AppImage
 
-The AppImage build produces GPU-Task-Manager-0.4.6-2-x86_64.AppImage. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB (trusted collector + Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.38, working desktop graphics libraries and host GPU drivers.
+The AppImage build produces GPU-Task-Manager-0.6.0-1-x86_64.AppImage. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB (trusted collector + Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.34, working desktop graphics libraries and host GPU drivers.
 
 AppImage runtime notices/build information are in third-party/appimage; corresponding runtime/libfuse sources are a separate release asset. To build, run build_deb.py then build_appimage.py --appimagetool /path/to/appimagetool --runtime-file /path/to/runtime-x86_64.
 
 ## Local update 0.4.6-2
 
 Collector v0.4.6 (commit edd4f901c1058ebb74e65cf86b83ac51b47af88c) is bundled from the unmodified upstream source. Qt/PySide6 remains 6.8.3. The compact startup layout also supports 800×600 iLO7 consoles; a scroll area keeps controls reachable on the smallest screens. Multi-GPU views, recording/playback, identities and the dark theme are retained. Physical NVIDIA and multi-GPU server validation is still required.
+
+## Update 0.5.2
+
+The frontend follows gputaskman 0.5.2. New compared with 0.4.6:
+
+- Unattributed GPU memory on the Processes page (device usage minus measured process memory).
+- Optional vLLM endpoints, as upstream `--vllm-endpoint`: start with
+  `gputaskman-qt6 --vllm-endpoint HOST_PID=http://127.0.0.1:PORT` (repeatable) or use
+  **vLLM endpoints…** on the Processes page. These are user-supplied associations; the collector
+  makes keyless loopback GET requests only. The readings are runtime-reported, shown separately
+  and never added to GPU memory totals. Not validated here against a real vLLM server.
+- `gputaskman-qt6 --report-viewer [FILE]` opens the lightweight TXT / JSON report reader.
+- The built-in GPU test suite is not part of this build.

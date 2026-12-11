@@ -37,3 +37,7 @@ Unmodified upstream v0.4.3 collector integrated. 682 upstream tests completed su
 ## 0.4.3-2 / AppImage
 
 35 Qt/integration tests passed, including Diagnostics scroll preservation while readings change. Frozen AppImage demo test passed for 16 GPUs. Fresh Debian 13.7 and Ubuntu 26.04 containers passed DEB offscreen/live, X11/XCB and headless Wayland at 1024×768. With the installed /opt collector hidden, the AppImage passed 16-GPU demo and real bundled-collector/navigation self-tests on both systems using extract-and-run mode. Host FUSE mounting was unavailable (missing fusermount/device), so normal mounted launch remains unvalidated here; extract-and-run was tested. Matching DEB dependencies were installed in these desktop test environments. No new physical GPU hardware validation.
+
+## 0.6.0-1 / 2026-12-12
+
+Unmodified upstream v0.6.0 collector integrated into the Qt 0.5.2 frontend. 986 upstream tests passed (6 platform skips); 53 Qt/integration tests passed, including the live frozen-collector test. Binaries built in an AlmaLinux 9 container (glibc 2.34). Fresh package installation passed in Debian 13, Ubuntu 24.04 (Linux Mint 22.3 base), Ubuntu 26.04 and AlmaLinux 9 containers: version check, offscreen 16-GPU demo self-test and real collector output (`collector_version` 0.6.0). The AppImage starts with `--appimage-extract-and-run`. Container tests do not validate physical NVIDIA hardware, NVML permission errors, Polkit dialogs or real iLO behavior.
