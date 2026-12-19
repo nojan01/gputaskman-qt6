@@ -26,11 +26,27 @@ def run():
     parser.add_argument('--version',action='version',version='gputaskman collector '+COLLECTOR_VERSION)
     parser.add_argument('--gpu',type=int,default=0,help='legacy preferred index; all physical GPUs are sampled')
     parser.add_argument('--interval',type=float,default=1)
+    parser.add_argument('--sensors',action='store_true',help='print a read-only temperature sensor report')
+    parser.add_argument('--expected-id',help=argparse.SUPPRESS)
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--vllm-endpoint',action='append',default=[],metavar='HOST_PID=http://127.0.0.1:PORT',
                         help='read vLLM server metrics for a user-supplied host PID mapping (repeatable)')
     args=parser.parse_args()
     if args.gpu<0 or not .25<=args.interval<=60:parser.error('Invalid GPU index or refresh interval.')
+    if args.sensors:
+        from gputaskman.sensors import report
+        from identity import identify_adapters
+        adapters = ordered_adapters(enumerate_adapters())
+        if args.gpu >= len(adapters):
+            parser.error('Selected GPU is unavailable.')
+        if args.expected_id and identify_adapters(adapters)[args.gpu]['id'] != args.expected_id:
+            parser.error('GPU inventory changed. Select the device again.')
+        collector = Collector(args.gpu, adapters=adapters, host=False)
+        try:
+            print(json.dumps(report(collector), indent=2, allow_nan=False))
+        finally:
+            collector.close()
+        return
     endpoints=None
     if args.vllm_endpoint:
         from gputaskman.vllm_endpoints import EndpointSampler,endpoint_mappings

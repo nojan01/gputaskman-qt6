@@ -1,4 +1,4 @@
-"""Offline analysis of Qt fleet recordings using the upstream 0.4.6 algorithms."""
+"""Offline analysis of Qt fleet recordings using the upstream 0.7.0 algorithms."""
 import json
 import math
 import tempfile
@@ -14,7 +14,7 @@ MAX_RECORDING_BYTES = 256 * 1024 * 1024
 
 
 def validate_timestamp(stamp):
-    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or (isinstance(stamp, float) and not math.isfinite(stamp)):
         raise ValueError('Invalid recording timestamps.')
     try:
         datetime.datetime.fromtimestamp(stamp)
@@ -42,7 +42,7 @@ def load_recording(path):
         except ValueError:
             header = None
         if isinstance(header, dict) and header.get('format') == 'gputaskman-recording':
-            lines = [json.loads(line) for line in stream if line.strip()]
+            lines = [(n, json.loads(line)) for n, line in enumerate(stream, 2) if line.strip()]
         else:
             lines = None
     if lines is None:
@@ -54,27 +54,105 @@ def load_recording(path):
                 for run in summary.split_runs(samples)], None
     if header.get('version') != 1:
         raise ValueError('Unsupported recording format.')
-    frames = lines
+    frames = []
     previous = None
-    for frame in frames:
-        if not isinstance(frame, dict):
-            raise ValueError('Invalid GPU frame.')
-        stamp = frame.get('taken')
-        validate_timestamp(stamp)
-        if previous is not None and stamp < previous:
-            raise ValueError('Invalid recording timestamps.')
-        if not isinstance(frame.get('gpus'), list) or not isinstance(frame.get('snapshots'), list):
-            raise ValueError('Invalid GPU frame.')
+    gap = False
+    recovered = 0
+    for line, frame in lines:
+        if isinstance(frame, dict) and set(frame) == {'error'} and isinstance(frame['error'], str):
+            gap = True
+            recovered += 1
+            continue
+        try:
+            validate_frame(frame)
+            stamp = frame['taken']
+            if previous is not None and stamp < previous:
+                raise ValueError('Invalid recording timestamps.')
+        except (ValueError, TypeError, OverflowError) as error:
+            raise ValueError(f'Line {line}: {error}') from error
+        if gap:
+            frame['gap_before'] = True
+            gap = False
+        frames.append(frame)
         previous = stamp
     if not frames:
         raise ValueError('Recording contains no samples.')
-    return fleet_runs(frames), frames
+    runs = fleet_runs(frames)
+    if recovered:
+        frames[0]['recovered_error'] = recovered
+        for run in runs:
+            run['skipped'] = recovered
+    return runs, frames
+
+
+def validate_frame(frame):
+    if not isinstance(frame, dict):
+        raise ValueError('Invalid GPU frame.')
+    validate_timestamp(frame.get('taken'))
+    for field in ('gpus', 'snapshots', 'errors'):
+        if not isinstance(frame.get(field, [] if field == 'errors' else None), list):
+            raise ValueError(f'Invalid {field}.')
+    for gpu in frame['gpus']:
+        if not isinstance(gpu, dict) or not isinstance(gpu.get('name'), str):
+            raise ValueError('Invalid gpus.name.')
+        if not isinstance(gpu.get('id'), str) or not gpu['id']:
+            raise ValueError('Invalid gpus.id.')
+        for field in ('pci_bus_id', 'uuid', 'identity_source'):
+            if field in gpu and gpu[field] is not None and not isinstance(gpu[field], str):
+                raise ValueError(f'Invalid gpus.{field}.')
+    for item in frame.get('errors', []):
+        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ('gpu_id','error')):
+            raise ValueError('Invalid errors entry.')
+    for entry in [frame, *frame['snapshots']]:
+        if not isinstance(entry, dict):
+            raise ValueError('Invalid snapshot.')
+        system = entry.get('system', {})
+        if not isinstance(system, dict):
+            raise ValueError('Invalid system.')
+        for part, fields in [('ram', ('used', 'total')), ('cpu', ('pct',))]:
+            section = system.get(part, {})
+            if not isinstance(section, dict):
+                raise ValueError(f'Invalid system.{part}.')
+            for field in fields:
+                if section.get(field) is not None and summary._number(section[field]) is None:
+                    raise ValueError(f'Invalid system.{part}.{field}.')
+    for sample in frame['snapshots']:
+        if not isinstance(sample, dict) or not isinstance(sample.get('processes'), list):
+            raise ValueError('Invalid snapshot.processes.')
+        validate_timestamp(sample.get('taken', frame['taken']))
+        for row in sample['processes']:
+            if not isinstance(row, dict):
+                raise ValueError('Invalid process row.')
+            for field in ('pid','vram_bytes','vram_inferred_bytes','gpu_pct','shared_bytes','ram_bytes','cpu_pct'):
+                if row.get(field) is not None and summary._number(row[field]) is None:
+                    raise ValueError(f'Invalid process.{field}.')
+            for field in ('name','kind'):
+                if not isinstance(row.get(field,''), str):
+                    raise ValueError(f'Invalid process.{field}.')
+            runtimes = row.get('runtimes', [])
+            if not isinstance(runtimes,list) or not all(isinstance(r,str) for r in runtimes):
+                raise ValueError('Invalid process.runtimes.')
+        device = sample.get('device') or {}
+        if not isinstance(device, dict):
+            raise ValueError('Invalid device.')
+        for obj, fields in [(sample, ('vram_used','vram_total','attributed')),
+                            (device, ('util_gpu','util_mem','temp','power_w','enc','dec','gfx_clock','sm_clock'))]:
+            for field in fields:
+                if obj.get(field) is not None and summary._number(obj[field]) is None:
+                    raise ValueError(f'Invalid {field}.')
 
 
 def fleet_runs(frames):
     """Split each physical GPU independently and keep gaps as unknown readings."""
     devices = {}
     for index, frame in enumerate(frames):
+        if frame.get('gap_before'):
+            for device in devices.values():
+                if device['entries'] and not device['pending']:
+                    last = device['entries'][-1][0]
+                    missing = {k: last.get(k) for k in ('taken','gpu','backend','adapter')}
+                    missing.update(processes=[], vram_used=None)
+                    device['pending'].append((missing, index))
         inventories = {item.get('id'): item for item in frame['gpus'] if isinstance(item, dict) and item.get('id')}
         seen = set()
         for sample in frame['snapshots']:
@@ -146,7 +224,7 @@ def compare_runs(baseline, candidate, threshold=None):
             paths.append(str(path))
         result = compare.compare_paths(*paths, threshold_gib=threshold)
     if baseline.get('skipped') or candidate.get('skipped'):
-        result['warnings'].append('Some lines in the selected upstream recordings were skipped.')
+        result['warnings'].append('Some lines in the selected recordings were skipped.')
     return compare.to_text(result)
 
 

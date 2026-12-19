@@ -186,12 +186,29 @@ class GuiTests(unittest.TestCase):
         # A reused PID with a different start time cannot inherit the selected details.
         message=demo_message(time.time(),1);message['snapshot']['processes'][0]['started_at']=2
         self.window.receive(message);self.window.process_selected()
-        self.assertNotIn('"started_at": 1',self.window.details.toPlainText())
+        self.assertEqual(self.window.table.currentRow(), -1)
+        self.assertNotIn("llama-server", self.window.details.toPlainText())
     def test_pause_and_time_window(self):
         count=len(self.window.main_plot.values);self.window.pause_button.click();self.window.demo_tick()
         self.assertTrue(self.window.paused);self.assertEqual(len(self.window.main_plot.values),count)
         self.window.pause_button.click();self.assertFalse(self.window.paused)
         self.assertTrue(all(len(p.values)<=300 for p in self.window.plots))
+    def test_model_launch_arguments_are_labelled_and_escaped(self):
+        frame = demo_message(time.time(),0)
+        for row in frame['snapshot']['processes']:
+            row.update(torch_model='org/<model>',mlx_model='local/mlx')
+        self.window.receive(frame)
+        self.window.table.selectRow(0)
+        details = self.window.details.toPlainText()
+        self.assertIn('PyTorch launch argument',details)
+        self.assertIn('org/<model>',details)
+        self.assertIn('MLX launch argument',details)
+        self.assertIn('do not prove GPU residency',details)
+        self.assertFalse(self.window.sensor_button.isEnabled())
+
+    def test_size_rounding_promotes_unit(self):
+        self.assertEqual(memory((1<<30)-1), '1.00 GB')
+
     def test_live_worker(self):
         # QProcess drives an actual bundled collector, not demo data.
         self.window.close()
@@ -201,9 +218,24 @@ class GuiTests(unittest.TestCase):
         while time.monotonic()<deadline and not live.last_received:
             app.processEvents();time.sleep(.02)
         self.assertTrue(live.last_frame.get('protocol')==2)
+        self.assertEqual(live.last_frame.get('collector_version'), '0.7.0')
         self.assertTrue(live.last is not None or 'system' in live.last_frame)
         self.assertNotIn('DEMO',live.subtitle.text())
         self.assertTrue(live.last_received)
+        if live.last and live.device_inventory[live.gpu.currentData()].get('present'):
+            from PySide6.QtWidgets import QDialog,QTextBrowser
+            live.open_sensors()
+            deadline=time.monotonic()+15
+            while live.sensor_proc and time.monotonic()<deadline:
+                app.processEvents()
+                time.sleep(.02)
+            dialogs=[d for d in live.findChildren(QDialog) if d.windowTitle().startswith('Temperature sensors ·')]
+            self.assertTrue(dialogs)
+            report=json.loads(dialogs[0].findChild(QTextBrowser).toPlainText())
+            self.assertEqual(report['gputaskman'],'0.7.0')
+            self.assertIn('sources',report)
+            self.assertNotIn('processes',report)
+            dialogs[0].close()
         live.close();app.processEvents()
         self.assertIsNone(live.proc)
     def test_cancelled_authentication_falls_back_without_elevating_window(self):

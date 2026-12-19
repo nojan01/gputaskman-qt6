@@ -1,76 +1,70 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.6.0 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.7.0 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
-**Targets (amd64): Debian 13, Linux Mint 22.3, LMDE 7, the current Linux Mint
-beta and AlmaLinux 9** (DEB, RPM and AppImage). Ubuntu 24.04/26.04 use the same
-DEB. The binaries are built on AlmaLinux 9 (glibc 2.34). No Windows/macOS support
-is claimed for this frontend.
+## Download 0.7.0 for Linux x86_64
+
+| Package | Systems |
+| --- | --- |
+| [DEB](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/gputaskman-qt6_0.7.0-1_amd64.deb) | Debian 13, Linux Mint 22.3 and 27, LMDE 7, Ubuntu 24.04 and 26.04 |
+| [RPM](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/gputaskman-qt6-0.7.0-2.linux.x86_64.rpm) | AlmaLinux and RHEL 9/10, openSUSE Leap 15.6/16, SUSE Linux Enterprise Server 16 |
+| [AppImage](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/GPU-Task-Manager-0.7.0-1-x86_64.AppImage) | Portable build for glibc 2.34 or newer, including Ubuntu 22.04 with desktop libraries |
+
+[SHA-256 checksums](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/SHA256SUMS-0.7.0-1) · [Source and runtime archives](https://github.com/nojan01/gputaskman-qt6/releases/tag/v0.7.0-1) · [Test coverage](docs/VALIDATION.md)
+
+The DEB and AppImage use package revision 1. RPM revision 2 resolves the
+X11 and Wayland dependencies across Enterprise Linux and SUSE.
+Mint 27 testing used isolated guest libraries. RHEL testing used Red Hat UBI
+with additional X11 libraries from AlmaLinux.
 
 ![All GPUs — synthetic demo data](docs/all-gpus.png)
 ![Performance view showing live Tesla T4 metrics](docs/performance-tesla-t4.png)
 
-## Update 0.6.0
+## Update 0.7.0
 
-Collector updated to the unmodified upstream gputaskman v0.6.0 (commit
-`0abfb22de6d59fec7f045284a089d7a1bf9d4c1a`). Based on the Qt frontend 0.5.2. Relevant for Linux/NVIDIA:
-
-- If NVML cannot read per-process GPU utilization (anything other than
-  `NVML_ERROR_NOT_FOUND`, e.g. no permission or not supported), process GPU%
-  now shows **n/a** with a reason instead of a misleading 0 %. Memory values
-  remain measured.
-- Further upstream changes (multi-GPU llama.cpp VRAM notes, MLX/Hugging Face
-  model names, macOS) do not change the Qt interface.
-
-Packages: DEB for Debian 13 / Linux Mint 22.3 / LMDE 7 / newer Mint and Ubuntu,
-RPM for AlmaLinux 9, plus a portable AppImage. All are built from one bundle on
-AlmaLinux 9 (glibc 2.34). Physical NVIDIA server validation is still required.
-
-## Update 0.5.2
-
-- Unattributed GPU memory on the Processes page (device usage minus measured process memory).
-- Optional vLLM endpoints (`--vllm-endpoint HOST_PID=http://127.0.0.1:PORT` or **vLLM endpoints…**).
-- `gputaskman-qt6 --report-viewer [FILE]` opens the lightweight TXT / JSON report reader.
-
-## Collector update 0.4.6
-
-Linux NVIDIA device memory prefers NVML v2. Diagnostics distinguish NVML-reported
-free and reserved memory, with unavailable values shown as `n/a`. The collector
-also avoids waking eligible sleeping llama-server instances and reports their
-state when available. Hardware validation on NVIDIA servers remains outstanding.
-
-Recording analysis provides per-GPU summaries, comparison of recorded runs and
-a jump to the earliest VRAM peak. See [recording and playback](gputaskman-qt6/README.md#recording-and-playback).
-
-## Changes in 0.4.5-1
-
-- Updated the bundled collector to gputaskman 0.4.5. A one-shot scan (`--once`) checks every eligible process. Live scans share a time budget across GPUs. An empty table shows the collector's warning when a scan was incomplete.
-- The clock chart follows the selected GPU and shows Intel GT, AMD GFX or NVIDIA SM clock readings.
-- Process details show vLLM prompt and generation rates in tokens per second, including measured zero. Historical model buffer entries include their timestamps and log sources.
-- Live refresh preserves the scroll position for the selected process. Selecting a different process opens its details at the top.
-- The new icon uses the blue Hardwaretest chip design with a green GPU activity trace.
-- The AppImage uses the installed privileged collector when its version matches. Otherwise it uses the bundled collector with standard user permissions.
+- Open **Diagnostics → Temperature sensors** for the selected live GPU. Save the raw readings and read errors as JSON. This separate read-only query runs with your current desktop permissions, even when the main collector has full access. From a terminal use `gputaskman-qt6 --sensors --gpu 0`.
+- Process details label PyTorch and MLX launch arguments separately from model files. The collector recognizes Hugging Face snapshot links and PyTorch weight shards. Launch arguments alone do not prove GPU residency.
+- Recordings preserve gaps on pause and reconnect. Older collector errors can be recovered as gaps. Full access requires a matching system collector.
+- The collector retries NVIDIA telemetry after temporary PCI lookup failures. Process details show why GPU activity is unavailable.
+- Returning from playback clears old GPU readings. Process selection clears when a PID is reused.
+- Recording analysis includes per-GPU summaries, comparisons and a shortcut to the earliest VRAM peak.
 
 ## Install
 
-Download the DEB and checksums from the
-[GitHub releases](https://github.com/nojan01/gputaskman-qt6/releases), or build
-the package locally using the instructions below. Close the previous GUI
-instance, then install:
+Download one package and the checksum file into the same directory. Check
+that the selected package reports `OK` before installing. Close any running
+instance and choose the command for your system.
 
 ```sh
-# Debian 13, Linux Mint 22.3 / LMDE 7 / newer Mint, Ubuntu
-sudo apt install ./gputaskman-qt6_0.6.0-1_amd64.deb
-# AlmaLinux 9 / RHEL 9
-sudo dnf install ./gputaskman-qt6-0.6.0-1.el9.x86_64.rpm
+sha256sum --ignore-missing -c SHA256SUMS-0.7.0-1
 ```
+
+```sh
+# Debian 13, Linux Mint 22.3/27, LMDE 7, Ubuntu 24.04/26.04
+sudo apt install ./gputaskman-qt6_0.7.0-1_amd64.deb
+# AlmaLinux / RHEL 9 or 10 with BaseOS and AppStream enabled
+sudo dnf install ./gputaskman-qt6-0.7.0-2.linux.x86_64.rpm
+# openSUSE Leap 15.6/16 and SLES 16
+sudo zypper install ./gputaskman-qt6-0.7.0-2.linux.x86_64.rpm
+```
+
+The RPM is unsigned. For portable use, run the AppImage directly.
+
+```sh
+chmod +x GPU-Task-Manager-0.7.0-1-x86_64.AppImage
+./GPU-Task-Manager-0.7.0-1-x86_64.AppImage
+```
+
+If FUSE is unavailable, add `--appimage-extract-and-run`.
+On a minimal SUSE desktop using just the AppImage, install the Qt platform
+dependencies first. If Qt reports a missing `libgthread-2.0.so.0`, install
+`libgthread-2_0-0` with zypper. The RPM requests this dependency automatically.
 
 Launch **GPU Task Manager (Qt 6)** in the application menu or run `gputaskman-qt6`.
 The GUI carries a minimal PySide6/Qt 6.8.3 + Python runtime, so no PyQt6 or pip
-installation on the target system is required. Normal desktop libraries come
-from apt. The existing TUI package is not changed or replaced.
+installation on the target system is required. The distribution package manager installs desktop dependencies. The existing TUI package is not changed or replaced.
 
 At startup, Polkit requests administrator authentication for the **collector
 only**. The window stays under your user. Cancelling continues with standard
@@ -97,6 +91,16 @@ gputaskman-qt6 --demo --demo-gpus 4
 ```
 
 Demo data is never used in normal startup mode.
+
+## Recordings and reports
+
+Use **Record** to save JSONL samples from every GPU. **Open recording** starts offline playback.
+Press **P** to jump to the earliest VRAM peak for the current GPU and run.
+**Summary / compare** also accepts upstream JSONL recordings.
+See [recording and playback](gputaskman-qt6/README.md#recording-and-playback).
+
+Use `gputaskman-qt6 --report-viewer FILE` for TXT or JSON reports. The Processes
+page also supports optional local vLLM metrics via **vLLM endpoints…**.
 
 ## Multiple GPUs
 
@@ -150,7 +154,7 @@ or PyQt6 are bundled.
 ## Build and test
 
 Release binaries are built in an AlmaLinux 9 container (glibc 2.34, Python 3.12,
-`binutils`, `rpm-build`) so they run on all targets; `build_deb.py` needs `dpkg-deb`,
+`binutils`, `rpm-build`) for Linux x86_64. `build_deb.py` needs `dpkg-deb`,
 `gputaskman-el9.spec` builds the RPM. Any amd64 host with Python 3.12 works for
 development. The repository keeps the MIT upstream source separately.
 
@@ -158,12 +162,16 @@ development. The repository keeps the MIT upstream source separately.
 cd gputaskman-qt6
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.6.0
-QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.7.0
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
+QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
 python3 build_deb.py
 ```
+
+From the repository root, run `scripts/build-linux-rpm.sh` after building the DEB.
+For the [AppImage build](gputaskman-qt6/README.md#appimage), use the matching runtime.
+Run `scripts/check-packages.sh` with Podman to install and test local packages in disposable containers.
 
 Official library sources and hashes are listed in `third-party/sources.json`.
 Redistributors must preserve notices and equivalent source access. The GUI spec
@@ -184,4 +192,4 @@ workflow activation requires workflow-write permission. See [CI status](docs/CI.
 
 ## Version numbering
 
-Qt builds follow the integrated upstream collector version (currently 0.6.0). Debian package revisions identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.
+Qt builds follow the integrated upstream collector version (currently 0.7.0). Debian package revisions identify integration fixes using the same collector. This does not imply that the Qt interface implements every upstream terminal command.

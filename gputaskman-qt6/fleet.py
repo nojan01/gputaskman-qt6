@@ -22,7 +22,10 @@ class Fleet:
         for record in identities:
             key=record['id']
             previous=self.known.get(key)
-            if previous and previous.get('pci_bus_id')!=record.get('pci_bus_id'):
+            nvml = getattr(self.collectors.get(key), 'nvml', None)
+            retry_binding = (record.get('vendor') == 'NVIDIA' and record.get('pci_bus_id')
+                             and getattr(nvml, 'handles', None) == [])
+            if retry_binding or (previous and previous.get('pci_bus_id') != record.get('pci_bus_id')):
                 collector=self.collectors.pop(key,None)
                 if collector:
                     try:collector.close()
