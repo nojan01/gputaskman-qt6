@@ -159,3 +159,88 @@ class RecordingTests(unittest.TestCase):
                 self.assertIsNone(w.record_deadline);self.assertFalse(w.record_timer.isActive())
                 w.toggle_recording();self.assertIsNone(w.record_file)
         finally:w.close()
+
+class ReviewRegressionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / 'record.jsonl'
+        self.window = Window(demo=True)
+        self.window.demo_timer.stop()
+        self.addCleanup(self.window.close)
+
+    def test_record_errors_and_pauses(self):
+        w = self.window
+        with patch.object(QFileDialog,'getSaveFileName',return_value=(str(self.path),'')):
+            w.toggle_recording()
+        for stamp in (1000,1001,1032,1033):
+            if stamp == 1032:
+                w.pause(True)
+                w.pause(False)
+            w.receive(demo_fleet_message(stamp,0,1))
+        w.receive({'error':'collector failed'})
+        w.stop_recording()
+        runs, frames = load_recording(self.path)
+        self.assertEqual(len(frames),4)
+        self.assertEqual(compare._threshold_time(runs[0]['samples'],1<<30),(2,2))
+        lines = self.path.read_text().splitlines()
+        lines.insert(2,json.dumps({'error':'legacy failure'}))
+        self.path.write_text('\n'.join(lines))
+        runs, frames = load_recording(self.path)
+        self.assertEqual(runs[0]['skipped'],1)
+        self.assertEqual(compare._threshold_time(runs[0]['samples'],1<<30),(1,1))
+
+    def test_invalid_later_frame_preserves_session(self):
+        frames = [demo_fleet_message(i,0,1) for i in (1000,1001)]
+        del frames[1]['gpus'][0]['name']
+        self.path.write_text('\n'.join(map(json.dumps,[{'format':'gputaskman-recording','version':1},*frames])))
+        with patch.object(QFileDialog,'getOpenFileName',return_value=(str(self.path),'')), \
+                patch.object(QMessageBox,'warning') as warning, patch.object(self.window,'stop_process') as stop:
+            self.window.open_recording()
+            self.assertIn('Line 3',warning.call_args.args[2])
+            stop.assert_not_called()
+            self.assertIsNone(self.window.replay_frames)
+
+    def test_empty_inventory_after_playback(self):
+        w = self.window
+        w.replay_frames = [w.last_frame]
+        w.return_live()
+        w.demo_timer.stop()
+        w.receive({'taken':1000,'gpus':[],'snapshots':[],'error':'No GPUs'})
+        self.assertEqual(w.gpu.count(),0)
+        self.assertEqual(w.cards['vram'].value.text(),'n/a')
+        self.assertFalse(w.diagnostics.toPlainText())
+
+    def test_process_engine_reason(self):
+        w = self.window
+        frame = demo_fleet_message(1000,0,1)
+        for row in frame['snapshots'][0]['processes']:
+            row.update(gpu_pct=None,engine_unavailable_reason='NVML missing permission')
+        w.receive(frame)
+        w.table.selectRow(0)
+        self.assertIn('missing permission',w.details.toPlainText())
+        self.assertIn('missing permission',w.table.item(0,4).toolTip())
+
+    def test_worker_selection(self):
+        w = self.window
+        self.assertTrue(w.worker_command()[-1].endswith('worker.py'))
+        w.demo = False
+        w.worker_override = '/tmp/portable-collector'
+        w.elevated = False
+        with patch('gui.os.geteuid',return_value=1000), patch('gui.subprocess.run') as version, \
+                patch.object(QMessageBox,'information'), patch('gui.QProcess') as process:
+            version.side_effect = FileNotFoundError()
+            w.toggle_access()
+            self.assertFalse(w.elevated)
+            version.side_effect = None
+            version.return_value.stdout = b'gputaskman collector 0.4.6'
+            w.toggle_access()
+            self.assertFalse(w.elevated)
+            version.return_value.stdout = b'gputaskman collector 0.7.0'
+            w.toggle_access()
+            process.return_value.setProgram.assert_called_with('/usr/bin/pkexec')
+            args = process.return_value.setArguments.call_args.args[0]
+            self.assertEqual(args[1],str(w.SYSTEM_WORKER))
+            self.assertNotIn(w.worker_override,args)
+            w.proc = None
+        w.demo = True

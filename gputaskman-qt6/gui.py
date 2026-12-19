@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -86,7 +87,8 @@ def number(value, unit='', decimals=0):
 def memory(value):
     if value is None: return 'n/a'
     for unit, factor in [('TB',1<<40),('GB',1<<30),('MB',1<<20),('KB',1<<10)]:
-        if value >= factor: return f'{value/factor:.2f} {unit}'
+        if value >= factor or (factor > 1024 and round(value/(factor//1024), 2) >= 1024):
+            return f'{value/factor:.2f} {unit}'
     return f'{value:.0f} B'
 
 def percent(used, total):
@@ -99,7 +101,7 @@ def unattributed_vram(data):
     return used - attributed
 
 def parse_vllm_endpoints(values):
-    """Same contract as gputaskman 0.6.0: HOST_PID=http://127.0.0.1:PORT, unique PIDs and ports."""
+    """Same contract as gputaskman 0.7.0: HOST_PID=http://127.0.0.1:PORT, unique PIDs and ports."""
     pids,ports,out=set(),set(),[]
     for value in values:
         match=re.fullmatch(r'([1-9][0-9]{0,9})=http://127\.0\.0\.1:([0-9]{1,5})/?',value.strip())
@@ -256,6 +258,15 @@ class NumericItem(QTableWidgetItem):
             return (self.value is not None,self.value or 0)<(other.value is not None,other.value or 0)
         return super().__lt__(other)
 
+def worker_program(override=None):
+    if override:
+        return [str(Path(override).resolve())]
+    if getattr(sys, 'frozen', False):
+        return [str(Window.SYSTEM_WORKER)]
+    return [os.environ.get('GPUTASKMAN_WORKER_PYTHON', sys.executable),
+            str(Path(__file__).with_name('worker.py'))]
+
+
 class Window(QMainWindow):
     def __init__(self, demo=False, worker=None, screenshot=None, self_test=False, standard_access=False, demo_gpus=1, vllm_endpoints=None):
         super().__init__()
@@ -288,7 +299,7 @@ class Window(QMainWindow):
             button.clicked.connect(lambda _,i=index:self.navigate(i));side.addWidget(button);self.nav.append(button)
         side.addStretch()
         side.addWidget(label('QT 6 EDITION','Eyebrow'))
-        sub=label('Qt version 0.6.0\nBuilt on gputaskman 0.6.0','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
+        sub=label('Qt version 0.7.0\nBuilt on gputaskman 0.7.0','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
         help_button=QPushButton('Help & licenses');help_button.clicked.connect(self.help);side.addWidget(help_button)
         outer.addWidget(sidebar)
         content=QWidget();body=QVBoxLayout(content);body.setContentsMargins(14,12,14,8) if self.compact else body.setContentsMargins(26,22,26,12);body.setSpacing(8 if self.compact else 15)
@@ -385,6 +396,8 @@ class Window(QMainWindow):
             if frames is None:raise ValueError('Playback requires a Qt fleet recording; upstream recordings can be compared in analysis.')
         except (OSError,ValueError,TypeError,AttributeError) as error:
             QMessageBox.warning(self,'Cannot open recording',str(error));return
+        if any(f.get('recovered_error') for f in frames):
+            QMessageBox.warning(self, 'Recording recovered', 'Collector errors were retained as gaps in the recording.')
         self.stop_recording();self.stop_process()
         if self.demo:self.demo_timer.stop()
         self.replay_frames=frames;self.replay_runs=runs;self.peak_button.setEnabled(bool(runs))
@@ -392,6 +405,29 @@ class Window(QMainWindow):
         self.return_button.setEnabled(True);self.rewind_button.setEnabled(True);self.gpu.setEnabled(True)
         self.rewind_recording()
     def reset_session(self):
+        self.gpu.blockSignals(True)
+        self.gpu.clear()
+        self.gpu.blockSignals(False)
+        self.subtitle.setToolTip('')
+        self.notice.setToolTip('')
+        self.statusBar().clearMessage()
+        self.update_sensor_button()
+        self.selected_gpu_id = None
+        self.rows = []
+        self.pending_gap = False
+        self._diagnostic_document = self._diagnostic_gpu = self._detail_document = None
+        self.diagnostics.clear()
+        self.subtitle.clear()
+        self.notice.clear()
+        self.notice.hide()
+        self.vllm_note.clear()
+        self.vllm_note.hide()
+        self.unattributed_note.clear()
+        self.clock_label.setText('GPU clock  n/a')
+        self.backend_label.setText('Backend  —')
+        self.update_system({}, 0, append=False)
+        for card in self.cards.values():
+            card.set('n/a')
         self.clear_histories();self.device_inventory={};self.gpu_snapshots={};self.history_cache={};self.gpu_errors={};self.last_frame={}
         for card in self.fleet_cards.values():card.deleteLater()
         self.fleet_cards={};self.auto_fleet_selected=False
@@ -483,7 +519,7 @@ class Window(QMainWindow):
         page=QWidget();lay=QVBoxLayout(page);lay.setContentsMargins(0,0,0,0)
         tools=QHBoxLayout();tools.addWidget(label('GPU PROCESSES','Eyebrow'));tools.addStretch()
         self.search=QLineEdit();self.search.setPlaceholderText('Filter by process, PID, runtime…');self.search.setMaximumWidth(340);self.search.textChanged.connect(self.filter_rows);tools.addWidget(self.search)
-        endpoints=QPushButton('vLLM endpoints…');endpoints.setToolTip('Optional, as in gputaskman 0.6.0: read runtime metrics from a local vLLM server for a host PID you assign.');endpoints.clicked.connect(self.edit_vllm_endpoints);tools.addWidget(endpoints)
+        endpoints=QPushButton('vLLM endpoints…');endpoints.setToolTip('Optional, as in gputaskman 0.7.0: read runtime metrics from a local vLLM server for a host PID you assign.');endpoints.clicked.connect(self.edit_vllm_endpoints);tools.addWidget(endpoints)
         export=QPushButton('Export snapshot');export.clicked.connect(self.export);tools.addWidget(export);lay.addLayout(tools)
         self.unattributed_note=label('', 'Muted');self.unattributed_note.setWordWrap(True);lay.addWidget(self.unattributed_note)
         self.vllm_note=label('', 'Muted');self.vllm_note.setWordWrap(True);self.vllm_note.hide();lay.addWidget(self.vllm_note)
@@ -500,8 +536,76 @@ class Window(QMainWindow):
 
     def build_diagnostics(self):
         page=QWidget();lay=QVBoxLayout(page);lay.setContentsMargins(0,0,0,0)
+        self.sensor_button = QPushButton('Temperature sensors…')
+        self.sensor_button.clicked.connect(self.open_sensors)
+        self.sensor_button.setEnabled(False)
+        lay.addWidget(self.sensor_button)
+        self.sensor_proc = None
         self.diagnostics=QTextBrowser();self.diagnostics.setOpenExternalLinks(True);lay.addWidget(self.diagnostics)
         self.pages.addWidget(page)
+
+    def update_sensor_button(self):
+        gpu = self.device_inventory.get(self.gpu.currentData(), {})
+        self.sensor_button.setEnabled(bool(gpu.get('present') and not self.demo
+                                           and self.replay_frames is None and self.sensor_proc is None))
+
+    def open_sensors(self):
+        gpu = self.device_inventory.get(self.gpu.currentData())
+        if not gpu or not self.sensor_button.isEnabled():
+            return
+        proc = QProcess(self)
+        self.sensor_proc = proc
+        self.update_sensor_button()
+        timer = QTimer(proc)
+        timer.setSingleShot(True)
+        timer.timeout.connect(proc.kill)
+
+        def finish(code):
+            if self.sensor_proc is not proc:
+                return
+            timer.stop()
+            self.sensor_proc = None
+            self.update_sensor_button()
+            proc.deleteLater()
+            if self.stopping or self.replay_frames is not None:
+                return
+            try:
+                if code:
+                    reason = bytes(proc.readAllStandardError()).decode(errors='replace').strip()
+                    raise ValueError(reason[-500:] or 'Sensor query failed or timed out.')
+                report = json.loads(bytes(proc.readAllStandardOutput()))
+                if not isinstance(report, dict) or 'sources' not in report:
+                    raise ValueError('Unexpected collector response.')
+            except ValueError as error:
+                QMessageBox.warning(self, 'Temperature sensors', str(error))
+                return
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Temperature sensors · ' + self.choice_label(gpu))
+            dialog.resize(640, 480)
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(QLabel('Read-only query · desktop permissions · sysfs temperatures in millidegrees Celsius'))
+            output = QTextBrowser()
+            source = json.dumps(report, indent=2, ensure_ascii=False)
+            output.setPlainText(source)
+            layout.addWidget(output)
+            save = QPushButton('Save JSON…')
+            layout.addWidget(save)
+            def export_report():
+                path, _ = QFileDialog.getSaveFileName(dialog, 'Save sensor report', 'gpu-sensors.json', 'JSON (*.json)')
+                if path:
+                    try:
+                        Path(path).write_text(source + '\n', encoding='utf-8')
+                    except OSError as error:
+                        QMessageBox.warning(dialog, 'Export failed', str(error))
+            save.clicked.connect(export_report)
+            dialog.finished.connect(dialog.deleteLater)
+            dialog.open()
+
+        proc.finished.connect(lambda code, status: finish(code))
+        proc.errorOccurred.connect(lambda error: finish(1) if error == QProcess.ProcessError.FailedToStart else None)
+        command = self.worker_command()
+        timer.start(15000)
+        proc.start(command[0], command[1:] + ['--sensors', '--gpu', str(gpu['index']), '--expected-id', gpu['id']])
 
     def build_fleet(self):
         page=QWidget();lay=QVBoxLayout(page);lay.setContentsMargins(0,0,0,0)
@@ -561,12 +665,19 @@ class Window(QMainWindow):
             self.vllm_endpoints=mappings;self.vllm_error=None
             if not mappings:self.vllm_note.hide()
             self.restart()
+    SYSTEM_WORKER = Path('/opt/gputaskman-qt6/collector/gputaskman-collector')
+
+    def system_worker_available(self):
+        try:
+            result = subprocess.run([str(self.SYSTEM_WORKER), '--version'],
+                                    capture_output=True, timeout=4, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return result.stdout.strip() == b'gputaskman collector 0.7.0'
+
     def worker_command(self):
-        if self.worker_override:return [str(Path(self.worker_override).resolve())]
-        installed=Path('/opt/gputaskman-qt6/collector/gputaskman-collector')
-        if installed.exists():return [str(installed)]
-        dev=Path(__file__).with_name('worker.py')
-        return [os.environ.get('GPUTASKMAN_WORKER_PYTHON',sys.executable),str(dev)]
+        return worker_program(self.worker_override)
+
     def stop_process(self):
         if self.proc is None:return
         process=self.proc;self.proc=None
@@ -583,7 +694,15 @@ class Window(QMainWindow):
         process.readyReadStandardOutput.connect(self.read_worker)
         process.readyReadStandardError.connect(self.read_worker_stderr)
         process.finished.connect(self.worker_finished);process.errorOccurred.connect(self.worker_error)
-        command=self.worker_command()+['--gpu',str(0),'--interval',str(self.rate.currentData() or 1)]
+        command = self.worker_command()
+        if self.elevated and os.geteuid()!=0:
+            if self.system_worker_available():
+                command = [str(self.SYSTEM_WORKER)]
+            else:
+                self.elevated = False
+                self.update_access(False)
+                QMessageBox.information(self, 'Standard access', 'Full access requires installed collector 0.7.0. Using standard access.')
+        command+=['--gpu',str(0),'--interval',str(self.rate.currentData() or 1)]
         for mapping in self.vllm_endpoints:command+=['--vllm-endpoint',mapping]
         if self.elevated and os.geteuid()!=0:
             # Policy matches this exact installed binary; arbitrary interpreters are not authorized.
@@ -624,8 +743,8 @@ class Window(QMainWindow):
                                  'Root session' if os.geteuid()==0 else 'Standard access · window runs as your user')
     def toggle_access(self):
         if self.demo:return
-        if not self.elevated and not Path('/opt/gputaskman-qt6/collector/gputaskman-collector').exists():
-            QMessageBox.information(self,'Install the package','Full access is available after installing the DEB package.');return
+        if not self.elevated and not self.system_worker_available():
+            QMessageBox.information(self,'Install the package','Full access requires the matching installed collector 0.7.0.');return
         self.elevated=not self.elevated;self.restart()
     def pause(self,checked):
         self.paused=checked;self.pause_button.setText('▶  Resume' if checked else 'Ⅱ  Pause')
@@ -654,6 +773,14 @@ class Window(QMainWindow):
             if self.pending_gap:history.append((ts-.001,None))
             history.append((ts,values.get(metric)))
     def receive(self,message):
+        if 'error' in message and 'snapshots' not in message and 'snapshot' not in message:
+            self.notice.setText(str(message['error']))
+            self.notice.show()
+            self.pending_gap = True
+            return
+        self.pending_gap = self.pending_gap or bool(message.get('gap_before'))
+        if self.pending_gap:
+            message = {**message, 'gap_before': True}
         if self.record_file is not None:
             try:
                 self.record_file.write(json.dumps(message,ensure_ascii=False,allow_nan=False)+'\n');self.record_file.flush()
@@ -708,6 +835,7 @@ class Window(QMainWindow):
             if len(choices)>1:self.navigate(4)
             self.auto_fleet_selected=True
     def render_selected(self):
+        self.update_sensor_button()
         key=self.gpu.currentData();identity=self.device_inventory.get(key)
         if identity is None:return
         data=self.gpu_snapshots.get(key)
@@ -784,7 +912,7 @@ class Window(QMainWindow):
         selected=self.table.currentRow();selected_key=None
         if selected>=0 and self.table.item(selected,0):selected_key=self.table.item(selected,0).data(Qt.ItemDataRole.UserRole)
         order=self.table.horizontalHeader().sortIndicatorSection();direction=self.table.horizontalHeader().sortIndicatorOrder()
-        self.table.blockSignals(True);self.table.setSortingEnabled(False);self.table.setRowCount(len(rows));self.rows=rows
+        self.table.blockSignals(True);self.table.setSortingEnabled(False);self.table.setCurrentCell(-1,-1);self.table.clearSelection();self.table.setRowCount(len(rows));self.rows=rows
         for i,row in enumerate(rows):
             measured=row.get('vram_bytes');inferred=row.get('vram_inferred_bytes')
             value=measured if measured is not None else inferred
@@ -793,6 +921,8 @@ class Window(QMainWindow):
                 QTableWidgetItem(row.get('kind','')),NumericItem(size,value),NumericItem(number(row.get('gpu_pct'),'%'),row.get('gpu_pct')),
                 NumericItem(memory(row.get('shared_bytes')),row.get('shared_bytes')),NumericItem(memory(row.get('ram_bytes')),row.get('ram_bytes')),
                 NumericItem(number(row.get('cpu_pct'),'%'),row.get('cpu_pct')),QTableWidgetItem(' / '.join(row.get('runtimes',[])))]
+            if row.get('engine_unavailable_reason'):
+                cells[4].setToolTip(str(row['engine_unavailable_reason']))
             key=(row.get('host'),row.get('pid'),row.get('started_at'))
             for col,item in enumerate(cells):
                 item.setData(Qt.ItemDataRole.UserRole,key)
@@ -829,7 +959,13 @@ class Window(QMainWindow):
         for name,value in summary:text+=f'<tr><td style="color:#95a6ad">{esc(name)}</td><td>{esc(value)}</td></tr>'
         text+='</table>'
         if inferred:text+='<p style="color:#ffb52e">Inferred memory is not a measured allocation. '+esc(row.get('vram_inferred_by') or '')+'</p>'
+        if row.get('engine_unavailable_reason'):
+            text += '<p>' + esc(row['engine_unavailable_reason']) + '</p>'
         if row.get('vram_unattributed_reason'):text+='<p>'+esc(row['vram_unattributed_reason'])+'</p>'
+        for field, runtime in [('torch_model','PyTorch'),('mlx_model','MLX')]:
+            if row.get(field):
+                text += f'<h3>{runtime} launch argument</h3><p>{esc(row[field])}</p>'
+                text += '<p>Launch arguments alone do not prove GPU residency.</p>'
         llm=row.get('llm') or {}
         if llm.get('models'):
             text+='<h3>Model evidence (process-wide)</h3>'
@@ -917,7 +1053,7 @@ class Window(QMainWindow):
             except OSError as e:QMessageBox.warning(self,'Export failed',str(e))
     def help(self):
         dialog=QDialog(self);dialog.setWindowTitle('Help & licenses');dialog.resize(780,620);lay=QVBoxLayout(dialog);text=QTextBrowser();text.setOpenExternalLinks(True)
-        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.6.0, with an original dark interface and independent GPU views.</p>
+        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.7.0, with an original dark interface and independent GPU views.</p>
 <h2>Navigation</h2><p><b>Overview</b>: key readings and histories. <b>Performance</b>: all metrics or a single full-width chart. <b>All GPUs</b>: independent per-device readings and identities, including offline devices. Click any chart to focus it. <b>Processes</b>: sortable GPU process list, search and inspection. <b>Diagnostics</b>: counter availability and provenance.</p>
 <p><b>Space</b> pause/resume · <b>Ctrl+R</b> reconnect · <b>Ctrl+P</b> processes · <b>F1</b> help.</p>
 <h2>Full access</h2><p>The window runs as your user. Startup asks Polkit for full access; use --standard-access to skip it. “Enable full access” also asks Polkit to start only the read-only collector as root. Cancelling keeps standard access. Root shells need no further authentication. No kernel security settings are modified.</p>
@@ -961,7 +1097,12 @@ class Window(QMainWindow):
             import traceback;traceback.print_exc();QApplication.instance().exit(1)
     def closeEvent(self,event):
         self.stop_recording();self.replay_timer.stop()
-        self.stopping=True;self.stop_process()
+        self.stopping=True
+        if self.sensor_proc:
+            sensor = self.sensor_proc
+            sensor.kill()
+            sensor.waitForFinished(1000)
+        self.stop_process()
         if not self.demo:self.settings.setValue('geometry',self.saveGeometry())
         super().closeEvent(event)
 
@@ -993,9 +1134,11 @@ def demo_fleet_message(ts,index,count=1):
 
 def main():
     parser=argparse.ArgumentParser(description='GPU Task Manager, Qt 6 frontend')
-    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.6.0 (upstream collector 0.6.0)')
+    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.7.0 (upstream collector 0.7.0)')
     parser.add_argument('--report-viewer', nargs='?', const='', metavar='FILE',
                         help='open the lightweight TXT / JSON report reader')
+    parser.add_argument('--sensors', action='store_true', help='print JSON temperature diagnostics and exit')
+    parser.add_argument('--gpu',type=int,default=0,help='GPU index for --sensors')
     parser.add_argument('--demo',action='store_true',help='show clearly labeled synthetic readings')
     parser.add_argument('--standard-access',action='store_true',help='start without requesting administrator access')
     parser.add_argument('--demo-gpus',type=int,default=1,help='number of synthetic GPUs in demo mode')
@@ -1004,6 +1147,9 @@ def main():
     parser.add_argument('--screenshot',help=argparse.SUPPRESS)
     parser.add_argument('--self-test',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.sensors:
+        command = worker_program(args.worker)
+        return subprocess.call(command + ['--sensors','--gpu',str(args.gpu)])
     if not 1<=args.demo_gpus<=64:parser.error("Demo GPU count must be between 1 and 64.")
     try:vllm_endpoints=parse_vllm_endpoints(args.vllm_endpoint)
     except ValueError as error:parser.error('--vllm-endpoint: '+str(error))

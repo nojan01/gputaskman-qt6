@@ -161,4 +161,27 @@ class RefreshWorkerTests(unittest.TestCase):
         for command in ['interval nan','interval inf','interval 0','interval -1','interval 61','interval bad','interval 1 extra','exec anything']:
             previous=control.interval;self.assertFalse(control.apply(command));self.assertEqual(control.interval,previous)
 
-if __name__=='__main__':unittest.main()
+
+class RecoveryTests(unittest.TestCase):
+    def test_transient_pci_failure_rebinds_only_affected_device(self):
+        class Collector(FakeCollector):
+            def __init__(self,index,**kwargs):
+                super().__init__(index,**kwargs)
+                self.nvml = SimpleNamespace(handles=[(index,index)],needs_reset=False)
+        inventory = records(2)
+        fleet = Fleet(lambda:[adapter(0),adapter(1)], Collector,
+                      lambda devices:identify_adapters(devices,inventory,[]))
+        self.addCleanup(fleet.close)
+        info = [SimpleNamespace(busId=r['pci_bus_id']) for r in inventory]
+        with patch('pynvml.nvmlDeviceGetPciInfo', side_effect=[RuntimeError(),info[1],info[0]]):
+            fleet.sync()
+            old, peer = fleet.collectors.values()
+            self.assertEqual(old.nvml.handles,[])
+            fleet.sync()
+            self.assertTrue(old.closed)
+            new, same = (fleet.collectors['uuid:' + item['uuid']] for item in inventory)
+            self.assertIs(peer,same)
+            self.assertEqual(new.nvml.handles,[(0,0)])
+
+if __name__ == "__main__":
+    unittest.main()
