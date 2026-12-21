@@ -84,6 +84,29 @@ def number(value, unit='', decimals=0):
     if value is None: return 'n/a'
     return f'{value:,.{decimals}f}{(" " if unit not in ("%", "°C", "") else "")}{unit}'
 
+def node_sizes(nodes):
+    return ', '.join(f'N{node} {memory(size)}' for node, size in (nodes or {}).items()) or 'n/a'
+
+
+def offload_html(settings):
+    if not settings:
+        return ''
+    lines = []
+    for key, value in settings.items():
+        if value is None or value == []:
+            continue
+        if key == 'tensor_overrides':
+            for override in value:
+                lines.append('Tensor override: ' + ' · '.join(str(override.get(k) or '?')
+                             for k in ('pattern', 'buffer_type', 'tier')))
+            continue
+        if isinstance(value, list):
+            value = ', '.join(map(str, value))
+        lines.append(f'{key.replace("_", " ")}: {value}')
+    return ('<h3>Offload configuration</h3><p>Runtime settings do not prove memory residency.</p>'
+            + '<br>'.join(html.escape(line) for line in lines))
+
+
 def memory(value):
     if value is None: return 'n/a'
     for unit, factor in [('TB',1<<40),('GB',1<<30),('MB',1<<20),('KB',1<<10)]:
@@ -101,7 +124,7 @@ def unattributed_vram(data):
     return used - attributed
 
 def parse_vllm_endpoints(values):
-    """Same contract as gputaskman 0.7.0: HOST_PID=http://127.0.0.1:PORT, unique PIDs and ports."""
+    """Same contract as gputaskman 0.8.0: HOST_PID=http://127.0.0.1:PORT, unique PIDs and ports."""
     pids,ports,out=set(),set(),[]
     for value in values:
         match=re.fullmatch(r'([1-9][0-9]{0,9})=http://127\.0\.0\.1:([0-9]{1,5})/?',value.strip())
@@ -299,7 +322,7 @@ class Window(QMainWindow):
             button.clicked.connect(lambda _,i=index:self.navigate(i));side.addWidget(button);self.nav.append(button)
         side.addStretch()
         side.addWidget(label('QT 6 EDITION','Eyebrow'))
-        sub=label('Qt version 0.7.0\nBuilt on gputaskman 0.7.0','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
+        sub=label('Qt version 0.8.0\nBuilt on gputaskman 0.8.0','Muted');sub.setWordWrap(True);side.addWidget(sub);side.addSpacing(16)
         help_button=QPushButton('Help & licenses');help_button.clicked.connect(self.help);side.addWidget(help_button)
         outer.addWidget(sidebar)
         content=QWidget();body=QVBoxLayout(content);body.setContentsMargins(14,12,14,8) if self.compact else body.setContentsMargins(26,22,26,12);body.setSpacing(8 if self.compact else 15)
@@ -519,7 +542,7 @@ class Window(QMainWindow):
         page=QWidget();lay=QVBoxLayout(page);lay.setContentsMargins(0,0,0,0)
         tools=QHBoxLayout();tools.addWidget(label('GPU PROCESSES','Eyebrow'));tools.addStretch()
         self.search=QLineEdit();self.search.setPlaceholderText('Filter by process, PID, runtime…');self.search.setMaximumWidth(340);self.search.textChanged.connect(self.filter_rows);tools.addWidget(self.search)
-        endpoints=QPushButton('vLLM endpoints…');endpoints.setToolTip('Optional, as in gputaskman 0.7.0: read runtime metrics from a local vLLM server for a host PID you assign.');endpoints.clicked.connect(self.edit_vllm_endpoints);tools.addWidget(endpoints)
+        endpoints=QPushButton('vLLM endpoints…');endpoints.setToolTip('Optional, as in gputaskman 0.8.0: read runtime metrics from a local vLLM server for a host PID you assign.');endpoints.clicked.connect(self.edit_vllm_endpoints);tools.addWidget(endpoints)
         export=QPushButton('Export snapshot');export.clicked.connect(self.export);tools.addWidget(export);lay.addLayout(tools)
         self.unattributed_note=label('', 'Muted');self.unattributed_note.setWordWrap(True);lay.addWidget(self.unattributed_note)
         self.vllm_note=label('', 'Muted');self.vllm_note.setWordWrap(True);self.vllm_note.hide();lay.addWidget(self.vllm_note)
@@ -673,7 +696,7 @@ class Window(QMainWindow):
                                     capture_output=True, timeout=4, check=True)
         except (OSError, subprocess.SubprocessError):
             return False
-        return result.stdout.strip() == b'gputaskman collector 0.7.0'
+        return result.stdout.strip() == b'gputaskman collector 0.8.0'
 
     def worker_command(self):
         return worker_program(self.worker_override)
@@ -701,7 +724,7 @@ class Window(QMainWindow):
             else:
                 self.elevated = False
                 self.update_access(False)
-                QMessageBox.information(self, 'Standard access', 'Full access requires installed collector 0.7.0. Using standard access.')
+                QMessageBox.information(self, 'Standard access', 'Full access requires installed collector 0.8.0. Using standard access.')
         command+=['--gpu',str(0),'--interval',str(self.rate.currentData() or 1)]
         for mapping in self.vllm_endpoints:command+=['--vllm-endpoint',mapping]
         if self.elevated and os.geteuid()!=0:
@@ -744,7 +767,7 @@ class Window(QMainWindow):
     def toggle_access(self):
         if self.demo:return
         if not self.elevated and not self.system_worker_available():
-            QMessageBox.information(self,'Install the package','Full access requires the matching installed collector 0.7.0.');return
+            QMessageBox.information(self,'Install the package','Full access requires the matching installed collector 0.8.0.');return
         self.elevated=not self.elevated;self.restart()
     def pause(self,checked):
         self.paused=checked;self.pause_button.setText('▶  Resume' if checked else 'Ⅱ  Pause')
@@ -966,7 +989,22 @@ class Window(QMainWindow):
             if row.get(field):
                 text += f'<h3>{runtime} launch argument</h3><p>{esc(row[field])}</p>'
                 text += '<p>Launch arguments alone do not prove GPU residency.</p>'
+        numa = row.get('numa')
+        topology = (self.last or {}).get('c2c')
+        if topology and numa and not row.get('host'):
+            text += '<h3>NUMA resident mappings</h3><p>CPU RAM ' + esc(node_sizes(numa.get('cpu_bytes'))) + '</p>'
+            text += '<p>Includes ordinary RAM. GPU access cannot be inferred.</p>'
+            if topology.get('hbm_status') == 'online':
+                text += '<p>Mapped HBM ' + memory(numa.get('hbm_bytes')) + ' may overlap NVML VRAM.</p>'
+            if numa.get('reason'):
+                text += '<p>' + esc(numa['reason']) + '</p>'
+            sample, taken = numa.get('sampled_at'), self.last.get('taken')
+            if sample is not None and taken is not None and taken > sample:
+                text += f'<p>Cached {taken - sample:.1f}s ago</p>'
+        if row.get('vllm_note'):
+            text += '<p>' + esc(row['vllm_note']) + '</p>'
         llm=row.get('llm') or {}
+        text += offload_html(llm.get('offload'))
         if llm.get('models'):
             text+='<h3>Model evidence (process-wide)</h3>'
             for model in llm['models']:
@@ -1004,6 +1042,7 @@ class Window(QMainWindow):
                     when+=' ('+str(record['timestamp_issue'])+')'
                 fields=[record.get('device') or 'unknown device',record.get('kind') or 'buffer',
                         memory(record.get('bytes')),when]
+                if record.get('tier'):fields.append(record['tier'])
                 text+='<p>'+' · '.join(esc(field) for field in fields)+'</p>'
         for note in llm.get('notes',[]):text+='<p>'+esc(note)+'</p>'
         if row.get('installed_models'):text+='<p>Installed model candidates exist, but are not proven loaded.</p>'
@@ -1029,6 +1068,15 @@ class Window(QMainWindow):
         if identity.get('vendor')=='NVIDIA' or str(nv.get('source') or '').startswith('NVML'):
             fields.extend([('NVML free GPU memory',memory(nv.get('mem_free'))),
                            ('NVML reserved GPU memory',memory(nv.get('mem_reserved')))])
+        if data.get('c2c_enabled') is not None:
+            fields.append(('NVLink-C2C', 'Enabled' if data['c2c_enabled'] else 'Disabled'))
+        topology = data.get('c2c')
+        if topology:
+            node = topology.get('hbm_node')
+            fields.extend([('CPU capacity by NUMA node', node_sizes(topology.get('cpu_total_bytes'))),
+                           ('HBM NUMA node', f'N{node}' if node is not None else
+                            'Not exposed' if topology.get('hbm_status') == 'not_exposed' else 'Unknown'),
+                           ('Topology note', topology.get('reason'))])
         text='<h2>Device & measurement provenance</h2>'
         for title,value in fields:
             if value is not None and value!='':text+=f'<p><b>{html.escape(title)}</b><br>{html.escape(str(value))}</p>'
@@ -1053,7 +1101,7 @@ class Window(QMainWindow):
             except OSError as e:QMessageBox.warning(self,'Export failed',str(e))
     def help(self):
         dialog=QDialog(self);dialog.setWindowTitle('Help & licenses');dialog.resize(780,620);lay=QVBoxLayout(dialog);text=QTextBrowser();text.setOpenExternalLinks(True)
-        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.7.0, with an original dark interface and independent GPU views.</p>
+        text.setHtml('''<h1>GPU Task Manager · Qt 6</h1><p>A separate graphical frontend for gputaskman 0.8.0, with an original dark interface and independent GPU views.</p>
 <h2>Navigation</h2><p><b>Overview</b>: key readings and histories. <b>Performance</b>: all metrics or a single full-width chart. <b>All GPUs</b>: independent per-device readings and identities, including offline devices. Click any chart to focus it. <b>Processes</b>: sortable GPU process list, search and inspection. <b>Diagnostics</b>: counter availability and provenance.</p>
 <p><b>Space</b> pause/resume · <b>Ctrl+R</b> reconnect · <b>Ctrl+P</b> processes · <b>F1</b> help.</p>
 <h2>Full access</h2><p>The window runs as your user. Startup asks Polkit for full access; use --standard-access to skip it. “Enable full access” also asks Polkit to start only the read-only collector as root. Cancelling keeps standard access. Root shells need no further authentication. No kernel security settings are modified.</p>
@@ -1134,7 +1182,7 @@ def demo_fleet_message(ts,index,count=1):
 
 def main():
     parser=argparse.ArgumentParser(description='GPU Task Manager, Qt 6 frontend')
-    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.7.0 (upstream collector 0.7.0)')
+    parser.add_argument('--version',action='version',version='GPU Task Manager Qt6 0.8.0 (upstream collector 0.8.0)')
     parser.add_argument('--report-viewer', nargs='?', const='', metavar='FILE',
                         help='open the lightweight TXT / JSON report reader')
     parser.add_argument('--sensors', action='store_true', help='print JSON temperature diagnostics and exit')

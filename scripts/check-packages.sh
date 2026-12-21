@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 release="$PWD/gputaskman-qt6/release"
-for file in gputaskman-qt6_0.7.0-1_amd64.deb gputaskman-qt6-0.7.0-2.linux.x86_64.rpm GPU-Task-Manager-0.7.0-1-x86_64.AppImage; do
+for file in gputaskman-qt6_0.8.0-1_amd64.deb gputaskman-qt6-0.8.0-1.linux.x86_64.rpm GPU-Task-Manager-0.8.0-1-x86_64.AppImage; do
     test -s "$release/$file" || { echo "Missing $file" >&2; exit 1; }
 done
 if [ "$#" -eq 0 ]; then
@@ -20,15 +20,15 @@ echo "$PRETTY_NAME"
 case "$ID" in
     debian|ubuntu)
         apt-get update -qq
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /pkg/gputaskman-qt6_0.7.0-1_amd64.deb xvfb xauth ;;
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /pkg/gputaskman-qt6_0.8.0-1_amd64.deb xvfb xauth ;;
     almalinux|rhel)
         extra=()
         if [[ ${VERSION_ID%%.*} == 9 ]]; then extra+=(xorg-x11-server-Xvfb); fi
-        dnf -y install /pkg/gputaskman-qt6-0.7.0-2.linux.x86_64.rpm "${extra[@]}" ;;
+        dnf -y install /pkg/gputaskman-qt6-0.8.0-1.linux.x86_64.rpm "${extra[@]}" ;;
     opensuse-leap|sles)
         extra=()
         if [[ $ID == opensuse-leap ]]; then extra+=(xorg-x11-server-Xvfb); fi
-        zypper -n install -y --no-recommends --allow-unsigned-rpm /pkg/gputaskman-qt6-0.7.0-2.linux.x86_64.rpm "${extra[@]}" ;;
+        zypper -n install -y --no-recommends --allow-unsigned-rpm /pkg/gputaskman-qt6-0.8.0-1.linux.x86_64.rpm "${extra[@]}" ;;
     *) exit 2 ;;
 esac
 export QT_QPA_PLATFORM=offscreen APPIMAGE_EXTRACT_AND_RUN=1 XDG_RUNTIME_DIR=/tmp/qt-runtime
@@ -38,8 +38,8 @@ if command -v Xvfb; then
     export DISPLAY=:92 QT_QPA_PLATFORM=xcb
     sleep 1
 fi
-for app in gputaskman-qt6 /pkg/GPU-Task-Manager-0.7.0-1-x86_64.AppImage; do
-    "$app" --version | grep -F 'Qt6 0.7.0'
+for app in gputaskman-qt6 /pkg/GPU-Task-Manager-0.8.0-1-x86_64.AppImage; do
+    "$app" --version | grep -F 'Qt6 0.8.0'
     "$app" --standard-access --self-test
     "$app" --demo --demo-gpus 4 --self-test
 done
