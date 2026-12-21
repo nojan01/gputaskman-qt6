@@ -10,7 +10,7 @@
   "Qt": "6.8.3",
   "Qt_build": "Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 10.3.1 20210422 (Red Hat 10.3.1-1))",
   "PyInstaller": "6.22.3",
-  "collector": "0.7.0",
-  "upstream_commit": "5c93b29219fb55e7ed397a8fce4f36e36e6e62fa",
-  "package_version": "0.7.0-1"
+  "collector": "0.8.0",
+  "upstream_commit": "214eb9303f60e5474348d2c56edc645befc524ce",
+  "package_version": "0.8.0-1"
 }

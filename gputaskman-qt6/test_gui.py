@@ -218,7 +218,7 @@ class GuiTests(unittest.TestCase):
         while time.monotonic()<deadline and not live.last_received:
             app.processEvents();time.sleep(.02)
         self.assertTrue(live.last_frame.get('protocol')==2)
-        self.assertEqual(live.last_frame.get('collector_version'), '0.7.0')
+        self.assertEqual(live.last_frame.get('collector_version'), '0.8.0')
         self.assertTrue(live.last is not None or 'system' in live.last_frame)
         self.assertNotIn('DEMO',live.subtitle.text())
         self.assertTrue(live.last_received)
@@ -232,7 +232,7 @@ class GuiTests(unittest.TestCase):
             dialogs=[d for d in live.findChildren(QDialog) if d.windowTitle().startswith('Temperature sensors ·')]
             self.assertTrue(dialogs)
             report=json.loads(dialogs[0].findChild(QTextBrowser).toPlainText())
-            self.assertEqual(report['gputaskman'],'0.7.0')
+            self.assertEqual(report['gputaskman'],'0.8.0')
             self.assertIn('sources',report)
             self.assertNotIn('processes',report)
             dialogs[0].close()
@@ -349,7 +349,6 @@ class RefreshGuiTests(unittest.TestCase):
             restart.assert_not_called()
         window.proc=None;window.close();app.processEvents()
 
-if __name__=='__main__':unittest.main()
 
 class RuntimeGaugeTests(unittest.TestCase):
     def test_server_metrics_preserve_zero_and_unknown(self):
@@ -364,3 +363,46 @@ class RuntimeGaugeTests(unittest.TestCase):
             self.assertIn('Running requests: 0',text);self.assertIn('Waiting requests: n/a',text)
             self.assertIn('KV-cache pool usage: 25%',text);self.assertIn('not per GPU',text)
         finally:w.close()
+
+class Collector08Tests(unittest.TestCase):
+    def setUp(self):
+        self.window = Window(demo=True)
+        self.window.demo_timer.stop()
+        self.addCleanup(self.window.close)
+        self.frame = demo_message(time.time(), 0)
+        self.data = self.frame['snapshot']
+        self.row = self.data['processes'][0]
+        self.data['processes'] = [self.row]
+
+    def render(self):
+        self.window.receive(self.frame)
+        self.window.table.selectRow(0)
+        self.window.process_selected()
+        return self.window.details.toPlainText()
+
+    def test_numa_snapshot_time_and_zero(self):
+        self.data.update(taken=100, c2c_enabled=True,
+                         c2c=dict(cpu_total_bytes={'0': 2<<30}, hbm_node=1, hbm_status='online'))
+        self.row.update(host=False, numa=dict(cpu_bytes=None, hbm_bytes=0, sampled_at=98))
+        text = self.render()
+        self.assertIn('N0 2.00 GB', self.window.diagnostics.toPlainText())
+        self.assertIn('CPU RAM n/a', text)
+        self.assertIn('Mapped HBM 0 B', text)
+        self.assertIn('Cached 2.0s ago', text)
+        self.row['host'] = True
+        self.assertNotIn('NUMA resident', self.render())
+
+    def test_offload_configuration(self):
+        override = dict(pattern='<weights>', buffer_type='CPU', tier='host')
+        self.row['llm'] = dict(offload=dict(runtime='llama.cpp', kv_offload=False,
+                                            tensor_overrides=[override]))
+        text = self.render()
+        self.assertIn('<weights> · CPU · host', text)
+        self.assertIn('kv offload: False', text)
+        self.row['llm'] = dict(offload=dict(runtime='vllm', cpu_offload_gb=0))
+        self.assertIn('cpu offload gb: 0', self.render())
+        self.row.update(llm=None, vllm_note='Pipeline <worker>')
+        self.assertIn('Pipeline <worker>', self.render())
+
+
+if __name__=='__main__':unittest.main()

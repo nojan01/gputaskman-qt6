@@ -1,6 +1,6 @@
 Name:           gputaskman-qt6
-Version:        0.7.0
-Release:        2%{?dist}
+Version:        0.8.0
+Release:        1%{?dist}
 Summary:        Qt 6 GPU telemetry and process monitor
 License:        MIT AND LGPL-3.0-only
 BuildArch:      x86_64
@@ -43,11 +43,11 @@ Requires:       libwayland-cursor.so.0()(64bit)
 Requires:       libwayland-egl.so.1()(64bit)
 
 %description
-Qt frontend using the gputaskman 0.7.0 collector. Only the read-only collector
+Qt frontend using the gputaskman 0.8.0 collector. Only the read-only collector
 is elevated through Polkit; the graphical window remains unprivileged.
 
 %{!?qt_root:%global qt_root /work/qt}
-%{!?upstream_root:%global upstream_root /work/gputaskman-upstream-0.7.0}
+%{!?upstream_root:%global upstream_root /work/gputaskman-upstream-0.8.0}
 
 %install
 install -d %{buildroot}/opt/gputaskman-qt6/gui %{buildroot}/opt/gputaskman-qt6/collector
@@ -64,7 +64,7 @@ install -m644 %{qt_root}/gui.py %{qt_root}/recording_analysis.py %{qt_root}/repo
 install -d %{buildroot}%{_docdir}/gputaskman-qt6 %{buildroot}%{_licensedir}/gputaskman-qt6
 cp -a %{qt_root}/third-party %{buildroot}%{_docdir}/gputaskman-qt6/
 cp -a %{qt_root}/runtime-notices %{buildroot}%{_docdir}/gputaskman-qt6/
-install -m644 %{qt_root}/THIRD_PARTY.md %{qt_root}/release/gputaskman-qt6_0.7.0-1_source.tar.gz %{buildroot}%{_docdir}/gputaskman-qt6/
+install -m644 %{qt_root}/THIRD_PARTY.md %{qt_root}/release/gputaskman-qt6_0.8.0-1_source.tar.gz %{buildroot}%{_docdir}/gputaskman-qt6/
 install -m644 %{qt_root}/LICENSE %{qt_root}/LICENSE-GUI.txt %{buildroot}%{_licensedir}/gputaskman-qt6/
 install -m644 %{upstream_root}/LICENSE %{buildroot}%{_licensedir}/gputaskman-qt6/LICENSE-COLLECTOR.txt
 

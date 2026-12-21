@@ -70,3 +70,21 @@ Qt and collector 0.7.0, x86_64. DEB and AppImage revision 1. The common RPM revi
 RPM environments also passed an AppImage live check with the matching system collector available. On a minimal Leap 16 image, the AppImage alone initially lacked libgthread-2.0.so.0. The RPM pulls in libgthread-2_0-0. For a standalone AppImage, install this package and the Qt platform dependencies separately.
 
 The container checks use the host kernel. X11 used Xvfb or an isolated userspace connected to the host X server. Wayland used the Qt wayland plugin against a headless Weston compositor. Live tests verify collector protocol and navigation even when no GPU is visible. Standard access only. These checks do not cover GPU driver accuracy, authentication dialogs or a full desktop login.
+
+## 0.8.0-1 / 2026-12-21
+
+All 84 source files matched upstream v0.8.0 (214eb9303f60e5474348d2c56edc645befc524ce).
+Upstream ran 1,139 tests with six skips and no failures. All 63 Qt integration
+tests passed. The frozen GUI passed simulated 4, 8 and 16 GPU checks.
+
+- Mint 22.3 with Intel graphics, offscreen Qt. Live navigation and sensor
+  checks passed for extracted DEB and RPM payloads and AppImage extract-and-run.
+- Debian 13, Ubuntu 24.04 and openSUSE Leap 16 containers. Native package
+  installation and AppImage passed live and four-GPU demo checks under Xvfb.
+- AlmaLinux 9 build container. The extracted RPM passed live navigation offscreen.
+- The final repack corrected the mdit-py-plugins pin in the bundled source.
+  Both native packages retained byte-identical application files under /opt.
+  All six SHA-256 checks passed.
+
+C2C, NUMA and offload rendering used synthetic data. No native Grace hardware,
+RHEL desktop or Mint 27 run was available for this build.

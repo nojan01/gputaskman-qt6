@@ -1,4 +1,4 @@
-"""Offline analysis of Qt fleet recordings using the upstream 0.7.0 algorithms."""
+"""Offline analysis of Qt fleet recordings using the upstream 0.8.0 algorithms."""
 import json
 import math
 import tempfile

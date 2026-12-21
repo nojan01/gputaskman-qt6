@@ -1,23 +1,27 @@
 # GPU Task Manager · Qt 6
 
 A native, MIT-licensed Linux GPU monitor built on Scott Hanselman's
-[gputaskman](https://github.com/shanselman/gputaskman) 0.7.0 collector.
+[gputaskman](https://github.com/shanselman/gputaskman) 0.8.0 collector.
 Uses PySide6 with an original dark interface, clear charts and independent GPU views.
 
-## Download 0.7.0 for Linux x86_64
+## Download 0.8.0 for Linux x86_64
 
-| Package | Systems |
+| Package | Target systems |
 | --- | --- |
-| [DEB](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/gputaskman-qt6_0.7.0-1_amd64.deb) | Debian 13, Linux Mint 22.3 and 27, LMDE 7, Ubuntu 24.04 and 26.04 |
-| [RPM](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/gputaskman-qt6-0.7.0-2.linux.x86_64.rpm) | AlmaLinux and RHEL 9/10, openSUSE Leap 15.6/16, SUSE Linux Enterprise Server 16 |
-| [AppImage](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/GPU-Task-Manager-0.7.0-1-x86_64.AppImage) | Portable build for glibc 2.34 or newer, including Ubuntu 22.04 with desktop libraries |
+| [DEB](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.8.0-1/gputaskman-qt6_0.8.0-1_amd64.deb) | Debian, Linux Mint and Ubuntu |
+| [RPM](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.8.0-1/gputaskman-qt6-0.8.0-1.linux.x86_64.rpm) | Enterprise Linux and SUSE |
+| [AppImage](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.8.0-1/GPU-Task-Manager-0.8.0-1-x86_64.AppImage) | Linux desktops with glibc 2.34 or newer |
 
-[SHA-256 checksums](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.7.0-1/SHA256SUMS-0.7.0-1) · [Source and runtime archives](https://github.com/nojan01/gputaskman-qt6/releases/tag/v0.7.0-1) · [Test coverage](https://github.com/nojan01/gputaskman-qt6/blob/v0.7.0-1/docs/VALIDATION.md)
+[SHA-256 checksums](https://github.com/nojan01/gputaskman-qt6/releases/download/v0.8.0-1/SHA256SUMS-0.8.0-1) · [Release and sources](https://github.com/nojan01/gputaskman-qt6/releases/tag/v0.8.0-1) · [Test coverage](https://github.com/nojan01/gputaskman-qt6/blob/v0.8.0-1/docs/VALIDATION.md)
 
-The DEB and AppImage use package revision 1. RPM revision 2 resolves the
-X11 and Wayland dependencies across Enterprise Linux and SUSE.
-Mint 27 testing used isolated guest libraries. RHEL testing used Red Hat UBI
-with additional X11 libraries from AlmaLinux.
+Version 0.8.0 was tested on Linux Mint 22.3 and in Debian 13, Ubuntu 24.04,
+AlmaLinux 9 and openSUSE Leap 16 containers. Mint 27 and RHEL desktop
+were not retested for this release.
+
+## Update 0.8.0
+
+- Diagnostics shows NVLink-C2C status, CPU memory capacity per NUMA node and HBM visibility when reported. Process details show resident mappings and sample age, including in replay. Grace hardware uses Arm CPUs. These x86_64 packages can inspect compatible recordings but do not run natively on Grace.
+- Process details show llama.cpp and vLLM offload configuration, buffer tiers and pipeline worker notes. Configuration does not establish where tensors reside.
 
 ## Update 0.7.0
 
@@ -35,23 +39,23 @@ that the selected package reports `OK` before installing. Close any running
 instance and choose the command for your system.
 
 ```sh
-sha256sum --ignore-missing -c SHA256SUMS-0.7.0-1
+sha256sum --ignore-missing -c SHA256SUMS-0.8.0-1
 ```
 
 ```sh
 # Debian 13, Linux Mint 22.3/27, LMDE 7, Ubuntu 24.04/26.04
-sudo apt install ./gputaskman-qt6_0.7.0-1_amd64.deb
+sudo apt install ./gputaskman-qt6_0.8.0-1_amd64.deb
 # AlmaLinux / RHEL 9 or 10 with BaseOS and AppStream enabled
-sudo dnf install ./gputaskman-qt6-0.7.0-2.linux.x86_64.rpm
+sudo dnf install ./gputaskman-qt6-0.8.0-1.linux.x86_64.rpm
 # openSUSE Leap 15.6/16 and SLES 16
-sudo zypper install ./gputaskman-qt6-0.7.0-2.linux.x86_64.rpm
+sudo zypper install ./gputaskman-qt6-0.8.0-1.linux.x86_64.rpm
 ```
 
 The RPM is unsigned. For portable use, run the AppImage directly.
 
 ```sh
-chmod +x GPU-Task-Manager-0.7.0-1-x86_64.AppImage
-./GPU-Task-Manager-0.7.0-1-x86_64.AppImage
+chmod +x GPU-Task-Manager-0.8.0-1-x86_64.AppImage
+./GPU-Task-Manager-0.8.0-1-x86_64.AppImage
 ```
 
 If FUSE is unavailable, add `--appimage-extract-and-run`.
@@ -148,7 +152,7 @@ development. The repository keeps the MIT upstream source separately.
 ```sh
 python3 -m venv /tmp/gputaskman-build-env
 /tmp/gputaskman-build-env/bin/pip install -r collector-requirements.txt -r gui-requirements.txt
-/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.7.0
+/tmp/gputaskman-build-env/bin/pip install -e ../gputaskman-upstream-0.8.0
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean worker.spec
 QT_QPA_PLATFORM=offscreen /tmp/gputaskman-build-env/bin/python -m unittest discover -s . -p 'test_*.py'
 /tmp/gputaskman-build-env/bin/pyinstaller --noconfirm --clean gui.spec
@@ -181,7 +185,7 @@ Recording duration can be set from 1 to 10080 minutes (7 days); 0 / Unlimited ke
 
 ## AppImage
 
-The AppImage build produces GPU-Task-Manager-0.7.0-1-x86_64.AppImage. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB or RPM (system collector and Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.34, working desktop graphics libraries and host GPU drivers.
+The AppImage build produces GPU-Task-Manager-0.8.0-1-x86_64.AppImage. Without a system collector it uses its bundled collector in standard-access mode. Full GPU-counter access requires installing the matching DEB or RPM (system collector and Polkit policy); the AppImage uses that helper when its version matches. Root is not needed for playback. If FUSE is unavailable use --appimage-extract-and-run. Requires x86_64 Linux, glibc >= 2.34, working desktop graphics libraries and host GPU drivers.
 
 AppImage runtime notices/build information are in third-party/appimage; corresponding runtime/libfuse sources are a separate release asset. To build, run build_deb.py then build_appimage.py --appimagetool /path/to/appimagetool --runtime-file /path/to/runtime-x86_64.
 

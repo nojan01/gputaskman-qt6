@@ -236,7 +236,7 @@ class ReviewRegressionTests(unittest.TestCase):
             version.return_value.stdout = b'gputaskman collector 0.4.6'
             w.toggle_access()
             self.assertFalse(w.elevated)
-            version.return_value.stdout = b'gputaskman collector 0.7.0'
+            version.return_value.stdout = b'gputaskman collector 0.8.0'
             w.toggle_access()
             process.return_value.setProgram.assert_called_with('/usr/bin/pkexec')
             args = process.return_value.setArguments.call_args.args[0]
